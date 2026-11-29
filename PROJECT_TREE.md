@@ -1,6 +1,6 @@
 # Project Tree
 
-Generated: 2026-11-29 08:07:39
+Generated: 2026-11-29 16:41:52
 Project: drl-amr
 Included: .py
 Data dirs: collapsed
@@ -178,6 +178,8 @@ drl-amr/
 │   │   │   ├── b04_vecenv.py
 │   │   │   ├── b04_worker.py
 │   │   │   ├── b05_gc.py
+│   │   │   ├── b06_model.py
+│   │   │   ├── b06_table.py
 │   │   │   └── manifest_overlap.py
 │   │   ├── cases/
 │   │   │   ├── advection2d_dg_amr/
@@ -188,6 +190,8 @@ drl-amr/
 │   │   │   ├── advection2d_dg_insolve/
 │   │   │   ├── advection2d_dg_insolve_l2/
 │   │   │   ├── advection2d_dg_insolve_l2_native/
+│   │   │   ├── advection2d_dg_insolve_l2_native_16x16/
+│   │   │   ├── advection2d_dg_insolve_l2_native_32x32/
 │   │   │   ├── advection2d_dg_insolve_native/
 │   │   │   ├── advection2d_dg_insolve_walled/
 │   │   │   └── advection2d_dg_walled/
