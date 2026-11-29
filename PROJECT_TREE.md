@@ -1,6 +1,6 @@
 # Project Tree
 
-Generated: 2026-11-28 11:45:58
+Generated: 2026-11-28 17:08:45
 Project: drl-amr
 Included: .py
 Data dirs: collapsed
@@ -174,6 +174,9 @@ drl-amr/
 │   │   │   ├── b03_child.py
 │   │   │   ├── b03_host.py
 │   │   │   ├── b03_worker.py
+│   │   │   ├── b04_mem.py
+│   │   │   ├── b04_vecenv.py
+│   │   │   ├── b04_worker.py
 │   │   │   └── manifest_overlap.py
 │   │   ├── cases/
 │   │   │   ├── advection2d_dg_amr/
