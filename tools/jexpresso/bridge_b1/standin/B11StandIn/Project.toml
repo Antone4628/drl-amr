@@ -1,0 +1,8 @@
+name = "B11StandIn"
+uuid = "b8ca7b58-07c9-4d17-8497-26887f97ce45"
+version = "0.0.1"
+
+[deps]
+Jexpresso = "b6c1962e-2b89-11f0-398d-4f31b209be71"
+LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
+Pkg = "44cfe95a-1eb2-52ea-b672-e2afdf69b78f"

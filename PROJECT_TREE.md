@@ -1,6 +1,6 @@
 # Project Tree
 
-Generated: 2026-11-29 16:41:52
+Generated: 2026-12-02 08:45:40
 Project: drl-amr
 Included: .py
 Data dirs: collapsed
@@ -28,6 +28,9 @@ drl-amr/
 │   ├── deployment_viz.py
 │   └── round_sanity.py
 ├── backends/
+│   ├── jexpresso/
+│   │   └── JexpressoGlue/
+│   │       └── src/
 │   ├── mock_quad/
 │   │   ├── __init__.py
 │   │   ├── backend.py
@@ -181,6 +184,11 @@ drl-amr/
 │   │   │   ├── b06_model.py
 │   │   │   ├── b06_table.py
 │   │   │   └── manifest_overlap.py
+│   │   ├── bridge_b1/
+│   │   │   ├── standin/
+│   │   │   ├── b11_control.py
+│   │   │   ├── b11_glue.py
+│   │   │   └── b11_internals.py
 │   │   ├── cases/
 │   │   │   ├── advection2d_dg_amr/
 │   │   │   ├── advection2d_dg_amr_native/
