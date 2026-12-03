@@ -1,6 +1,6 @@
 # Project Tree
 
-Generated: 2026-12-02 08:45:40
+Generated: 2026-12-03 07:09:25
 Project: drl-amr
 Included: .py
 Data dirs: collapsed
@@ -188,7 +188,9 @@ drl-amr/
 │   │   │   ├── standin/
 │   │   │   ├── b11_control.py
 │   │   │   ├── b11_glue.py
-│   │   │   └── b11_internals.py
+│   │   │   ├── b11_internals.py
+│   │   │   ├── b12_case.py
+│   │   │   └── b12_internals.py
 │   │   ├── cases/
 │   │   │   ├── advection2d_dg_amr/
 │   │   │   ├── advection2d_dg_amr_native/

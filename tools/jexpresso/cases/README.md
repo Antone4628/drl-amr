@@ -168,4 +168,8 @@ the walled runs against the exact remaining-mass fraction (`bracket_2d --walls`)
 not against conserved mass.
 
 The bank is a snapshot, not a source of truth: the live case may move on, and the
-bank is re-copied whenever a case changes.
+bank is re-copied whenever a case changes. One case is the exception. The bridge's
+glue (`backends/jexpresso/JexpressoGlue`) loads `advection2d_dg_insolve_native` from
+this directory, and its probes hold git's tree hash of it
+(`tools/jexpresso/bridge_b1/b12_case.jl` and `b12_case.py`): a change to that case
+here is a change to what the bridge runs and to the hash those probes expect.
