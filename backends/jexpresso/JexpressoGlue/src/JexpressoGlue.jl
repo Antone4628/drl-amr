@@ -15,6 +15,7 @@ import Pkg
 include("internals.jl")
 include("verified.jl")
 include("case.jl")
+include("loop.jl")
 
 function __init__()
     # One BLAS thread per process: at the default a worker used about four

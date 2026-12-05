@@ -6,7 +6,9 @@
 #
 # Reached so far: the two packages' directories and versions, and Pkg's git
 # hashes (B1.1); MPI, Dates and PartitionedArrays through Jexpresso, and
-# Jexpresso's module as a namespace to bind and include into (B1.2).
+# Jexpresso's module as a namespace to bind and include into (B1.2); the
+# solver's start after `sem_setup`, its two forms of `solve`, the adapt
+# hook, the rebuild with flags and the output callback (B1.3).
 
 "The root directory of the Jexpresso source this process loaded."
 jexpresso_root() = pkgdir(Jexpresso)
@@ -177,3 +179,238 @@ end
 
 "Whether the inputs ask for the CPU backend, as `problems/drivers.jl` line 238 tests it."
 solver_backend_is_cpu(inputs::Dict) = inputs[:backend] == Jexpresso.KernelAbstractions.CPU()
+
+# --- The run after sem_setup -------------------------------------------------------
+# What `driver` does after `sem_setup` (problems/drivers.jl lines 250 to 305),
+# what `time_loop!` does around its two forms of `solve`
+# (src/kernel/solvers/TimeIntegrators.jl lines 241, 548 to 549, 773 to 784 and
+# 807 to 823) and what `amr_strategy!` calls
+# (src/kernel/Adaptivity/Projection.jl lines 3119 to 3165). Each call goes
+# through `invokelatest`: `initialize` and the adapt hook are the case's own
+# functions, and `solve` reaches the case's flux several calls down.
+
+"The floating-point type `driver` and `amr_strategy!` pass on: the solver's `TFloat`."
+solver_float() = Jexpresso.TFloat
+
+"The case's `initialize`, as `driver` calls it: `problems/drivers.jl` line 250."
+solver_initialize(mesh, inputs::Dict, output_dir::AbstractString) =
+    Base.invokelatest(solver_value(:initialize), mesh.SD, 0, mesh, inputs, String(output_dir), solver_float())
+
+"The first segment's time span: `problems/drivers.jl` line 260, `src/io/mod_inputs.jl` line 1720."
+solver_build_tspan(inputs::Dict) = Base.invokelatest(Jexpresso.build_tspan, inputs, solver_float())
+
+"""
+`params_setup`, as `driver` (line 283) and `amr_strategy!` (line 3151) call
+it. Returns the parameters and the solution vector. The parameters carry
+`interp`, `project`, `nparts` and `distribute`, which an adapt reads back.
+"""
+solver_params_setup(sem, qp, inputs::Dict, output_dir::AbstractString, tspan) =
+    Base.invokelatest(Jexpresso.params_setup, sem, qp, inputs, String(output_dir), solver_float(), tspan)
+
+"The warm-up `driver` runs before the time loop (line 305). It restores the state it advances."
+solver_warmup!(inputs::Dict, params, u, partitioned_model) =
+    Base.invokelatest(Jexpresso.precompile_warmup_run!, inputs, params, u, partitioned_model, false, nothing)
+
+"The first segment's problem: `TimeIntegrators.jl` line 241."
+solver_first_problem(u, params) = Base.invokelatest(
+    Jexpresso.ODEProblem{true, Jexpresso.FullSpecialize}, Jexpresso.rhs!, u, params.tspan, params)
+
+"A later segment's problem, as `amr_strategy!` builds it: `Projection.jl` lines 3159 to 3162."
+solver_next_problem(u, params) =
+    Base.invokelatest(Jexpresso.ODEProblem, Jexpresso.rhs!, u, params.tspan, params)
+
+"""
+The step a solve is handed: `TimeIntegrators.jl` lines 548 to 549 and 810 to
+811. It follows the finest level present, not the deck's maximum. On one rank
+the reduction over ranks is the maximum itself.
+"""
+solver_step(inputs::Dict, mesh) = Float32(inputs[:Δt] / (2.0^(maximum(mesh.ad_lvl; init=0))))
+
+"The first solve's stop times: `TimeIntegrators.jl` lines 249 to 251."
+solver_first_tstops(inputs::Dict) = sort(unique(vcat(
+    collect(Float64, inputs[:diagnostics_at_times]), collect(Float64, inputs[:statistics_time]))))
+
+"""
+The first segment's `solve`: `TimeIntegrators.jl` lines 773 to 784. Its
+instability check is the one-rank form of the solver's own (lines 731 to 771).
+"""
+function solver_solve_first(prob, inputs::Dict, dt, callback)
+    unstable(dt_, u_, p_, t_) = !all(isfinite, u_)
+    return Base.invokelatest(Jexpresso.solve, prob, inputs[:ode_solver];
+        dt=dt, callback=callback, tstops=solver_first_tstops(inputs),
+        save_everystep=false, adaptive=inputs[:ode_adaptive_solver],
+        unstable_check=unstable,
+        saveat=range(inputs[:tinit], inputs[:tend], length=inputs[:ndiagnostics_outputs]))
+end
+
+"A later segment's `solve`: `TimeIntegrators.jl` lines 813 to 818."
+solver_solve_next(prob, inputs::Dict, dt, callback) =
+    Base.invokelatest(Jexpresso.solve, prob, inputs[:ode_solver];
+        dt=Float32(dt), callback=callback, tstops=inputs[:diagnostics_at_times],
+        save_everystep=false, adaptive=inputs[:ode_adaptive_solver], saveat=[])
+
+"Copy the solution vector into the node-by-variable array: `Projection.jl` line 3125."
+solver_u2uaux!(params, u) = Base.invokelatest(
+    Jexpresso.u2uaux!, @view(params.uaux[:, :]), u, params.neqs, params.mesh.npoin)
+
+"Copy a node-by-variable array into a solution vector: `Projection.jl` line 3158."
+solver_uaux2u!(u, uaux, params) =
+    Base.invokelatest(Jexpresso.uaux2u!, u, uaux, params.neqs, params.mesh.npoin)
+
+"""
+Fill `flags` by the case's adapt hook, as `amr_strategy!` does through
+`do_adapt!`: `Projection.jl` lines 3127 to 3130 and 3099 to 3113. The hook
+reads `params.uaux`, so the solution is copied there first.
+"""
+function solver_case_flags!(flags, inputs::Dict, params)
+    mp = params.mp
+    Base.invokelatest(Jexpresso.do_adapt!, flags, inputs, params.mesh, params.uaux, params.qp,
+        mp.Tabs, mp.qn, mp.qc, mp.qi, mp.qr, mp.qs, mp.qg, mp.Pr, mp.Ps, mp.Pg,
+        mp.S_micro, mp.qsatt)
+    return flags
+end
+
+"""
+`sem_setup` with flags, as `amr_strategy!` calls it: `Projection.jl` line
+3143. It builds the adapted mesh and returns the named tuple, the new model
+and `uaux` transferred onto the new mesh. The mesh reader copies the flags
+into a `Vector{Cint}` of its own (`src/kernel/mesh/mesh.jl` lines 1934 to
+1939); the caller's vector is not written.
+"""
+solver_sem_setup(inputs::Dict, nparts::Integer, distribute, flags, partitioned_model, mesh, interp, project, uaux) =
+    Base.invokelatest(Jexpresso.sem_setup, inputs, nparts, distribute, flags, partitioned_model, mesh, interp, project, uaux)
+
+# --- Output: the initial frame and the output callback ---------------------------
+# `time_loop!` writes the initial frame itself (TimeIntegrators.jl lines 285 to
+# 315) and every later frame from a callback it builds as a closure over its
+# own variables (lines 406 to 471). The closure cannot be borrowed, so its
+# lines are repeated here.
+
+"Whether frames are listed in `simulation.pvd`: `TimeIntegrators.jl` line 258, on rank 0."
+solver_lists_frames(inputs::Dict) = inputs[:outformat] == Jexpresso.VTK()
+
+"Start `simulation.pvd`: `TimeIntegrators.jl` lines 261 to 268, the branch of a run that is not a restart."
+solver_pvd_start!(path::AbstractString) = Base.invokelatest(Jexpresso.init_pvd_file, path)
+
+"Add one frame to `simulation.pvd`: `TimeIntegrators.jl` lines 311 and 458."
+solver_pvd_entry!(path::AbstractString, time, frame::Integer) =
+    Base.invokelatest(Jexpresso.append_pvd_entry, path, time, "iter_$(frame).pvtu")
+
+"The initial frame's number: `TimeIntegrators.jl` line 285."
+solver_first_frame(inputs::Dict) =
+    something(findfirst(x -> x == inputs[:tinit], inputs[:diagnostics_at_times]), 1)
+
+"""
+Write one frame: the `write_output` call of `TimeIntegrators.jl` lines 293 to
+309 (the initial frame) and 437 to 450 (the callback), which differ only in
+where the state comes from.
+"""
+function solver_write_frame(params, u, time, frame::Integer, inputs::Dict)
+    dsgs = inputs[:lvisc] == true &&
+        (params.VT == Jexpresso.DSGS() || params.VT == Jexpresso.DSGS_MHD() || params.VT == Jexpresso.DSGS_SW())
+    Base.invokelatest(Jexpresso.write_output, params.SD, u, params.uaux, time, frame,
+        params.mesh, params.mp,
+        params.connijk_original, params.poin_in_bdy_face_original,
+        params.x_original, params.y_original, params.z_original,
+        inputs[:output_dir], inputs,
+        params.qp.qvars, params.qp.qoutvars,
+        inputs[:outformat];
+        nvar=params.qp.neqs, qexact=params.qp.qe,
+        μ_dsgs_pnode=dsgs ? params.μ_dsgs_pnode : nothing,
+        schlieren=Base.invokelatest(Jexpresso.maybe_compute_schlieren, inputs, params, u),
+        Minv=params.Minv)
+    return nothing
+end
+
+"""
+    solver_output_callback(inputs, frame, pvd_path, current_model)
+
+The output callback of `time_loop!` (`TimeIntegrators.jl` lines 406 to 471),
+alone in a callback set: at each time in `:diagnostics_at_times` it prints the
+time, computes the CFL number, writes a frame, lists it in the `.pvd` file
+and, under `:lamr`, writes the forest's checkpoint.
+
+`frame` holds the number of the frame being written. `current_model` is a
+function of no arguments that returns the partitioned model of the mesh the
+run is on: the solver's closure reads that from a variable its loop
+reassigns at every adapt. The mesh itself is read from the integrator's own
+parameters, which are the current problem's.
+
+The solver's functions are called directly here: the callback runs inside a
+`solve` that was entered through `invokelatest`.
+"""
+function solver_output_callback(inputs::Dict, frame::Base.RefValue{Int}, pvd_path::AbstractString, current_model)
+    dosetimes = inputs[:diagnostics_at_times]
+    lists = solver_lists_frames(inputs)
+    function condition(u, t, integrator)
+        index = findfirst(x -> x == t, dosetimes)
+        index === nothing && return false
+        frame[] = index
+        return true
+    end
+    function affect!(integrator)
+        index = frame[]
+        params = integrator.p
+        Jexpresso.println_rank(" #  t=", integrator.t; msg_rank=0)
+        dt = solver_step(inputs, params.mesh)
+        Jexpresso.computeCFL(params.mesh.npoin, params.qp.neqs, params.mp,
+            params.uaux[:, end], Float32(dt), params.mesh.Δeffective_s,
+            integrator, params.SD; visc=inputs[:μ])
+        solver_write_frame(params, integrator.u, integrator.t, index, inputs)
+        lists && solver_pvd_entry!(pvd_path, integrator.t, index)
+        if get(inputs, :lamr, false)
+            Jexpresso._ensure_amr_loaded!()
+            Jexpresso.write_p4est_checkpoint(inputs[:output_dir], index, current_model())
+        end
+        return nothing
+    end
+    return Jexpresso.CallbackSet(Jexpresso.DiscreteCallback(condition, affect!))
+end
+
+# --- The run, read ------------------------------------------------------------------
+
+"""
+Each element's level as its size implies it: the base-2 logarithm of the
+widest element's x extent over the element's own, rounded. It reads the
+corner nodes through `connijk` and never `ad_lvl`, so it can be compared with
+`ad_lvl` less its minimum. It assumes axis-aligned elements of one base
+width.
+"""
+function levels_from_size(mesh)
+    ngl = mesh.ngl
+    width = map(1:mesh.nelem) do e
+        xs = (mesh.x[mesh.connijk[e, 1, 1]], mesh.x[mesh.connijk[e, ngl, 1]],
+              mesh.x[mesh.connijk[e, 1, ngl]], mesh.x[mesh.connijk[e, ngl, ngl]])
+        maximum(xs) - minimum(xs)
+    end
+    widest = maximum(width)
+    return [round(Int, log2(widest / w)) for w in width]
+end
+
+"""
+    state_summary(params, u, time)
+
+The mesh and the solution of a run at one time, as `name => value` pairs of
+text, for a probe. `params` is a problem's parameters and `u` its solution
+vector.
+"""
+function state_summary(params, u, time)
+    mesh = params.mesh
+    levels = mesh.ad_lvl
+    npoin = Int(mesh.npoin)
+    mass = ndims(params.M) == 1 && params.neqs == 1 ?
+        string(dot(params.M, view(u, 1:npoin))) : "not computed"
+    return [
+        "time" => string(time),
+        "nelem" => string(mesh.nelem),
+        "npoin" => string(npoin),
+        "elements at level 0" => string(count(==(0), levels)),
+        "elements at level 1" => string(count(==(1), levels)),
+        "finest level" => string(maximum(levels; init=0)),
+        "levels match sizes" => string(levels_from_size(mesh) == levels .- minimum(levels)),
+        "mass" => mass,
+        "hash of solution" => string(hash(u); base=16),
+        "hash of coords" => string(hash(mesh.coords); base=16),
+        "hash of ad_lvl" => string(hash(levels); base=16),
+    ]
+end

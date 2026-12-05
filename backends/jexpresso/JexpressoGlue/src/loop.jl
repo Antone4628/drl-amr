@@ -1,0 +1,244 @@
+# The glue's own loop: a built case run to its end time, one remesh interval
+# at a time, without `time_loop!`.
+#
+# The solver's loop is `time_loop!` (src/kernel/solvers/TimeIntegrators.jl):
+# a first `solve` over one interval, then, while the end time is not reached,
+# `amr_strategy!` (src/kernel/Adaptivity/Projection.jl) and another `solve`.
+# `amr_strategy!` fuses the case's adapt hook with the rebuild that realizes
+# its flags. Here the two are apart: `case_flags` asks the hook, and `adapt!`
+# realizes whatever flags it is handed, which is what the contract's
+# `apply_marks` will call.
+#
+# Until the replay regression is green (bridge roadmap B1.4) the loop follows
+# the solver's wherever a departure could change what a run writes. Two
+# departures are deliberate: the integrator warm-up inside `time_loop!` is not
+# repeated, and the output callback is the only callback registered.
+#
+# This file names no solver internal: every reach is a function of
+# internals.jl.
+
+"""
+    check_run_deck(inputs)
+
+Throw unless the inputs describe a run the glue's loop repeats: an in-solve
+adaptive run (`:lamr`) on which the output callback is the only callback of
+`time_loop!` that would fire. It runs nothing, so it can be handed a copy.
+"""
+function check_run_deck(inputs::Dict)
+    get(inputs, :lamr, false) == true ||
+        error("The deck does not set :lamr; JexpressoGlue's loop repeats the in-solve adaptive loop only.")
+    for key in (:llinsolve, :lRT_problem, :lrestart, :lrestart_vtk, :lrestart_amr,
+                :lpod, :RT_atmos_coupling, :lphysics_grid)
+        get(inputs, key, false) == true &&
+            error("The deck sets $key, a branch or a callback of time_loop! that JexpressoGlue does not repeat.")
+    end
+    get(inputs, :restart_time, 0.0) == 0.0 ||
+        error("The deck's :restart_time is not 0; JexpressoGlue registers no restart callback.")
+    isempty(get(inputs, :statistics_time, ())) ||
+        error("The deck's :statistics_time is not empty; JexpressoGlue registers no statistics callback.")
+    get(inputs, :statistics_online_start, Inf) == Inf ||
+        error("The deck's :statistics_online_start is finite; JexpressoGlue registers no statistics callback.")
+    return nothing
+end
+
+"""
+    check_flags(flags, nelem)
+
+Throw unless `flags` is a `Vector{Cint}` with one entry per element, each 0
+(nothing), 1 (refine) or 2 (coarsen): the solver's vocabulary. Returns the
+flags. The mesh reader copies them into a vector of its own before the
+forest sees them, so this checks what the glue hands over, not what `adapt`
+receives.
+"""
+function check_flags(flags, nelem::Integer)
+    flags isa Vector{Cint} ||
+        error("The adapt flags are a $(typeof(flags)), not a Vector{Cint}.")
+    length(flags) == nelem ||
+        error("There are $(length(flags)) adapt flags for $nelem elements.")
+    bad = findfirst(f -> !(0 <= f <= 2), flags)
+    bad === nothing ||
+        error("Adapt flag $bad is $(flags[bad]); the solver's flags are 0, 1 and 2.")
+    return flags
+end
+
+"""
+A built case being run. `prob` is the problem of the segment to run next and
+`partitioned_model` the model of the mesh it is on: an adapt replaces both.
+`u` is the current solution vector: the initial condition, then a segment's
+last state, then that state transferred onto the adapted mesh. `steps` holds
+the step handed to each solve.
+"""
+mutable struct RunningCase
+    built::BuiltCase
+    prob::Any
+    partitioned_model::Any
+    u::Any
+    time::Float64
+    segments::Int
+    adapts::Int
+    frame::Base.RefValue{Int}
+    callback::Any
+    steps::Vector{Float32}
+end
+
+"Whether a run has begun in this process. One run per process."
+const RUN_STARTED = Ref(false)
+
+"The inputs of a run: the loaded case's own `Dict`."
+run_inputs(run::RunningCase) = run.built.case.inputs
+
+"The mesh the run is on."
+run_mesh(run::RunningCase) = run.prob.p.mesh
+
+"The run's mesh and solution now, as `name => value` pairs of text."
+run_summary(run::RunningCase) = state_summary(run.prob.p, run.u, run.time)
+
+"""
+    start_run(built)
+
+Take a built case to the start of its first segment, as `driver` and
+`time_loop!` do: the initial condition, the parameters, the warm-up, the
+first problem, `simulation.pvd` and the initial frame
+(`problems/drivers.jl` lines 250 to 305; `TimeIntegrators.jl` lines 241 to
+315). Returns a `RunningCase` at the deck's initial time.
+
+Refused: a second run in the process; a case this process did not load; more
+than one MPI rank; and a deck `check_run_deck` refuses.
+"""
+function start_run(built::BuiltCase)
+    RUN_STARTED[] && error("This process has already started a run; JexpressoGlue runs one case once per process.")
+    built.case === LOADED[] || error("start_run takes the built case of the case this process loaded.")
+    assert_one_rank()
+    inputs = built.case.inputs
+    check_run_deck(inputs)
+    RUN_STARTED[] = true
+
+    # problems/drivers.jl lines 250 to 305.
+    output_dir = built.case.output_dir
+    qp = solver_initialize(built.sem.mesh, inputs, output_dir)
+    tspan = solver_build_tspan(inputs)
+    params, u = solver_params_setup(built.sem, qp, inputs, output_dir, tspan)
+    solver_warmup!(inputs, params, u, built.partitioned_model)
+
+    # TimeIntegrators.jl line 241, then the callback of lines 406 to 471.
+    prob = solver_first_problem(u, params)
+    frame = Ref(0)
+    pvd_path = joinpath(inputs[:output_dir], "simulation.pvd")
+    run = RunningCase(built, prob, built.partitioned_model, u, Float64(inputs[:tinit]),
+                      0, 0, frame, nothing, Float32[])
+    run.callback = solver_output_callback(inputs, frame, pvd_path, () -> run.partitioned_model)
+
+    # Lines 261 to 315: the .pvd file and the initial frame.
+    lists = solver_lists_frames(inputs)
+    lists && solver_pvd_start!(pvd_path)
+    if get(inputs, :lwrite_initial, true) == true
+        number = solver_first_frame(inputs)
+        solver_write_frame(params, u, inputs[:tinit], number, inputs)
+        lists && solver_pvd_entry!(pvd_path, inputs[:tinit], number)
+    end
+    return run
+end
+
+"Whether the run has reached the deck's end time: the test of `time_loop!`'s `while` (line 808)."
+finished(run::RunningCase) = run.time >= run_inputs(run)[:tend]
+
+"""
+    advance!(run)
+
+Run one segment, the problem's own time span, and return the solution
+object. The first segment is solved as `time_loop!` solves it (lines 773 to
+784) and every later one as its loop does (lines 813 to 818); the step
+follows the finest level present. Afterward `run.u` is the segment's last
+state and `run.time` its last time.
+
+Refused: a run that is finished, and a problem that does not start at the
+run's time, which is a second `advance!` with no `adapt!` between.
+"""
+function advance!(run::RunningCase)
+    finished(run) && error("The run has reached the deck's end time, $(run.time).")
+    run.prob.tspan[1] == run.time ||
+        error("The next segment starts at $(run.prob.tspan[1]) and the run is at $(run.time); adapt! before advancing again.")
+    inputs = run_inputs(run)
+    dt = solver_step(inputs, run_mesh(run))
+    push!(run.steps, dt)
+    solution = run.segments == 0 ?
+        solver_solve_first(run.prob, inputs, dt, run.callback) :
+        solver_solve_next(run.prob, inputs, dt, run.callback)
+    run.u = solution.u[end]
+    run.time = Float64(solution.t[end])
+    run.segments += 1
+    return solution
+end
+
+"""
+    case_flags(run)
+
+Ask the case's own adapt hook for flags on the run's current state, as
+`amr_strategy!` does (`Projection.jl` lines 3125 to 3130), and return them
+as a fresh `Vector{Cint}`, checked. The run is not changed, apart from the
+solution being copied into the parameters' `uaux`, which the hook reads.
+"""
+function case_flags(run::RunningCase)
+    params = run.prob.p
+    solver_u2uaux!(params, run.u)
+    flags = zeros(Cint, Int(params.mesh.nelem))
+    solver_case_flags!(flags, run_inputs(run), params)
+    return check_flags(flags, params.mesh.nelem)
+end
+
+"""
+    adapt!(run, flags)
+
+Realize `flags` on the run's mesh and carry the solution across, as
+`amr_strategy!` does after its hook (`Projection.jl` lines 3141 to 3162):
+`sem_setup` with the flags builds the adapted mesh and transfers `uaux`;
+the initial condition and the parameters are rebuilt on the new mesh; the
+transferred solution overwrites the rebuilt one; and a new problem is posed
+over one remesh interval from the run's time. Time does not advance.
+
+The flags are any checked `Vector{Cint}`, not only the hook's. The solution
+is copied into `uaux` here too, so the call does not depend on `case_flags`
+having run.
+"""
+function adapt!(run::RunningCase, flags)
+    assert_one_rank()
+    inputs = run_inputs(run)
+    params = run.prob.p
+    check_flags(flags, params.mesh.nelem)
+    solver_u2uaux!(params, run.u)
+
+    # Projection.jl lines 3141 to 3143.
+    inputs[:lrestart] = false
+    inputs[:lrestart_amr] = false
+    sem, partitioned_model, uaux = solver_sem_setup(inputs, params.nparts, params.distribute,
+        flags, run.partitioned_model, params.mesh, params.interp, params.project, params.uaux)
+
+    # Lines 3146 to 3162.
+    output_dir = run.built.case.output_dir
+    qp = solver_initialize(sem.mesh, inputs, output_dir)
+    tspan = [run.time, run.time + inputs[:amr_freq] * inputs[:Δt]]
+    new_params, u = solver_params_setup(sem, qp, inputs, output_dir, tspan)
+    solver_uaux2u!(u, uaux, new_params)
+
+    run.prob = solver_next_problem(u, new_params)
+    run.partitioned_model = partitioned_model
+    run.u = u
+    run.adapts += 1
+    return run
+end
+
+"""
+    replay!(run)
+
+Run a started case to the deck's end time as `time_loop!` does (lines 773
+to 823): a first segment, then, while the end time is not reached, the
+case's own flags, their realization and another segment. Returns the run.
+"""
+function replay!(run::RunningCase)
+    advance!(run)
+    while !finished(run)
+        adapt!(run, case_flags(run))
+        advance!(run)
+    end
+    return run
+end
