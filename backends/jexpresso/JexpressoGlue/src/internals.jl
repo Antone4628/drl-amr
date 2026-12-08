@@ -8,7 +8,9 @@
 # hashes (B1.1); MPI, Dates and PartitionedArrays through Jexpresso, and
 # Jexpresso's module as a namespace to bind and include into (B1.2); the
 # solver's start after `sem_setup`, its two forms of `solve`, the adapt
-# hook, the rebuild with flags and the output callback (B1.3).
+# hook, the rebuild with flags and the output callback (B1.3); the mesh's
+# counts, levels, corner coordinates, extrema and boundary-edge list, read
+# for the contract's state (B2.1).
 
 "The root directory of the Jexpresso source this process loaded."
 jexpresso_root() = pkgdir(Jexpresso)
@@ -414,3 +416,76 @@ function state_summary(params, u, time)
         "hash of ad_lvl" => string(hash(levels); base=16),
     ]
 end
+
+# --- The mesh of a run, read for the contract's state ----------------------------
+# The fields are `St_mesh`'s (src/kernel/mesh/meshStructs.jl). Under the DG
+# build in 2D `connijk` is nelem by ngl by ngl by 1, with i ascending in x and
+# j in y (src/kernel/mesh/mesh.jl lines 2338 and 5393 to 5440), and `coords`
+# has one row per axis and one column per node, three rows always (lines 2288
+# and 6502 to 6509). Rows 1 and 2 hold what `x` and `y` hold.
+
+"The mesh's element count, node count, nodes per element side and dimension, as `Int`s."
+mesh_counts(mesh) =
+    (nelem=Int(mesh.nelem), npoin=Int(mesh.npoin), ngl=Int(mesh.ngl), nsd=Int(mesh.nsd))
+
+"Each element's refinement level as the solver holds it: `ad_lvl`, counted from the mesh the reader built."
+mesh_levels(mesh) = mesh.ad_lvl
+
+"""
+    mesh_corners(mesh)
+
+The x and the y coordinates of each element's four corner nodes, as two
+`(nelem, 4)` matrices. The columns are the lattice corners (1,1), (ngl,1),
+(1,ngl) and (ngl,ngl), in that order.
+"""
+function mesh_corners(mesh)
+    nelem, ngl = Int(mesh.nelem), Int(mesh.ngl)
+    xs = Matrix{Float64}(undef, nelem, 4)
+    ys = Matrix{Float64}(undef, nelem, 4)
+    for e in 1:nelem
+        for (k, (i, j)) in enumerate(((1, 1), (ngl, 1), (1, ngl), (ngl, ngl)))
+            ip = mesh.connijk[e, i, j]
+            xs[e, k] = mesh.coords[1, ip]
+            ys[e, k] = mesh.coords[2, ip]
+        end
+    end
+    return xs, ys
+end
+
+"The domain's lower and upper corners: the extrema of the node coordinates on each axis."
+function mesh_extrema(mesh)
+    npoin = Int(mesh.npoin)
+    x = view(mesh.coords, 1, 1:npoin)
+    y = view(mesh.coords, 2, 1:npoin)
+    return [minimum(x), minimum(y)], [maximum(x), maximum(y)]
+end
+
+"""
+    mesh_boundary_edges(mesh)
+
+The boundary-edge list: each edge's tag, the empty string for an edge with
+none, and its nodes' x and y coordinates as two `(nedges, ngl)` matrices.
+Under the DG build the list holds the tagged edges, less the periodic-tagged
+ones on a natively periodic mesh, with point ids rebuilt from `connijk`
+(`mesh.jl` lines 3012 to 3125 and the assignment at 3158). The face census
+fails the build when an element side is claimed by nothing (lines 5857 to
+5899), so every wall side is a row here.
+"""
+function mesh_boundary_edges(mesh)
+    points = mesh.poin_in_bdy_edge
+    nedges, ngl = size(points, 1), Int(mesh.ngl)
+    tags = String[tag === nothing ? "" : String(tag) for tag in mesh.bdy_edge_type]
+    length(tags) == nedges ||
+        error("The mesh has $(length(tags)) boundary-edge tags for $nedges boundary edges.")
+    xs = Matrix{Float64}(undef, nedges, ngl)
+    ys = Matrix{Float64}(undef, nedges, ngl)
+    for edge in 1:nedges, k in 1:ngl
+        ip = points[edge, k]
+        xs[edge, k] = mesh.coords[1, ip]
+        ys[edge, k] = mesh.coords[2, ip]
+    end
+    return tags, xs, ys
+end
+
+"The number of solution variables: the parameters' `neqs`."
+solver_nvar(params) = Int(params.neqs)
