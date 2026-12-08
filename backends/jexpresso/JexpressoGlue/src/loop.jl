@@ -9,10 +9,13 @@
 # realizes whatever flags it is handed, which is what the contract's
 # `apply_marks` will call.
 #
-# Until the replay regression is green (bridge roadmap B1.4) the loop follows
-# the solver's wherever a departure could change what a run writes. Two
-# departures are deliberate: the integrator warm-up inside `time_loop!` is not
-# repeated, and the output callback is the only callback registered.
+# The loop follows the solver's wherever a departure could change what a run
+# writes, and the replay regression (bridge roadmap B1.4,
+# `replay_regression.py`) holds it to that: a run through this file writes the
+# files a native run writes, byte for byte. Two departures are deliberate and
+# stand: the integrator warm-up inside `time_loop!` is not repeated, and the
+# output callback is the only callback registered. Run the regression after
+# any change to this file and after every rebase of the solver.
 #
 # This file names no solver internal: every reach is a function of
 # internals.jl.

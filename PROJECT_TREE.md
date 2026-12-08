@@ -1,6 +1,6 @@
 # Project Tree
 
-Generated: 2026-12-04 19:43:11
+Generated: 2026-12-08 07:30:33
 Project: drl-amr
 Included: .py
 Data dirs: collapsed
@@ -161,6 +161,7 @@ drl-amr/
 │   │   ├── test_python1d_backend_lockstep.py
 │   │   └── test_python1d_backend_state.py
 │   ├── tools/
+│   │   ├── test_replay_regression.py
 │   │   └── test_scripted_harness.py
 │   ├── training/
 │   │   ├── test_diagnostics.py
@@ -209,6 +210,9 @@ drl-amr/
 │   │   ├── juliacall_env/
 │   │   ├── meshes/
 │   │   │   └── generated/
+│   │   ├── replay/
+│   │   │   ├── replay_glue.py
+│   │   │   └── replay_regression.py
 │   │   └── wrap_identity_check.py
 │   ├── notes/
 │   │   ├── split_records.py
