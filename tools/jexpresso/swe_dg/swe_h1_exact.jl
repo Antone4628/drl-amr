@@ -10,12 +10,20 @@
 # depth is h0 + eta. scale = 1 is the case; scale = 1.1 is the planted defect.
 # The integrand is negligible beyond k sigma = 14 (its Gaussian factor is
 # below exp(-98) there), so the integral is taken on [0, 14 / sigma].
+#
+# Closed basin (lane L1, rungs 3 to 5). For linear shallow water a free-slip
+# wall is a mirror for the surface, so the exact solution in the 40 km basin
+# is the ring above plus its mirror images, centered at
+# (20 + 40 i, 20 + 40 j) km. eta_basin sums them for |i|, |j| <= nring. A term
+# whose center is more than c t + 10 sigma away is skipped: the linear wave at
+# a point depends only on the initial state within c t of it, where that
+# term's Gaussian is below exp(-50) of its amplitude.
 module SWE_H1Exact
 
-using SpecialFunctions: besselj0
+using SpecialFunctions: besselj0, besselj1
 using QuadGK: quadgk
 
-export eta, crest
+export eta, crest, deta_dr, eta_basin, grad_basin
 
 const H0    = 1000.0
 const AMP   = 1.0
@@ -78,6 +86,72 @@ function crest(t; scale = 1.0, rmax = 20000.0, dr = 20.0, tol = 1e-6, dcurv = 50
     hgt = eta(r, t; scale = scale)
     curv = (eta(r + dcurv, t; scale = scale) - 2hgt + eta(r - dcurv, t; scale = scale)) / dcurv^2
     return (r = r, height = hgt, curv = curv)
+end
+
+# --- The closed basin -------------------------------------------------------
+
+const BASIN_L     = 40000.0
+const SKIP_SIGMAS = 10.0
+# Absolute tolerance on the integral of d(eta)/dr: 1e-13 AMP / SIGMA.
+const ATOL_D      = 1e-13 / SIGMA^3
+
+"""
+    deta_dr(r, t; scale = 1.0)
+
+d(eta)/dr of the single ring at amplitude AMP:
+-A sigma^2 int_0^inf k^2 exp(-k^2 sigma^2 / 2) J1(k r) cos(c k t) dk,
+since d J0(k r)/dr = -k J1(k r).
+"""
+function deta_dr(r, t; scale = 1.0)
+    c = scale * C0
+    f(k) = k^2 * exp(-0.5 * (k * SIGMA)^2) * besselj1(k * r) * cos(c * k * t)
+    val, _ = quadgk(f, KNOTS...; rtol = 1e-12, atol = ATOL_D)
+    return -AMP * SIGMA^2 * val
+end
+
+# Center of image (i, j); (0, 0) is the basin's own center.
+image_center(i, j) = (XC + BASIN_L * i, YC + BASIN_L * j)
+
+"""
+    eta_basin(x, y, t; amp = AMP, nring = 1, scale = 1.0, skip = true)
+
+The exact linear elevation in the closed basin at amplitude `amp`: the sum of
+eta over the image centers with |i|, |j| <= `nring`. With `skip`, a term whose
+center is farther than c t + 10 sigma is left out.
+"""
+function eta_basin(x, y, t; amp = AMP, nring = 1, scale = 1.0, skip = true)
+    c = scale * C0
+    s = 0.0
+    for i in -nring:nring, j in -nring:nring
+        cx, cy = image_center(i, j)
+        r = hypot(x - cx, y - cy)
+        (skip && r - c * t > SKIP_SIGMAS * SIGMA) && continue
+        s += eta(r, t; scale = scale)
+    end
+    return (amp / AMP) * s
+end
+
+"""
+    grad_basin(x, y, t; amp = AMP, nring = 1, scale = 1.0, skip = true)
+
+The gradient (d/dx, d/dy) of eta_basin, term by term from deta_dr.
+"""
+function grad_basin(x, y, t; amp = AMP, nring = 1, scale = 1.0, skip = true)
+    c = scale * C0
+    gx = 0.0
+    gy = 0.0
+    for i in -nring:nring, j in -nring:nring
+        cx, cy = image_center(i, j)
+        dx = x - cx
+        dy = y - cy
+        r = hypot(dx, dy)
+        (skip && r - c * t > SKIP_SIGMAS * SIGMA) && continue
+        r == 0.0 && continue
+        d = deta_dr(r, t; scale = scale)
+        gx += d * dx / r
+        gy += d * dy / r
+    end
+    return ((amp / AMP) * gx, (amp / AMP) * gy)
 end
 
 end # module SWE_H1Exact
