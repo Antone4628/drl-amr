@@ -10,7 +10,8 @@
 # solver's start after `sem_setup`, its two forms of `solve`, the adapt
 # hook, the rebuild with flags and the output callback (B1.3); the mesh's
 # counts, levels, corner coordinates, extrema and boundary-edge list, read
-# for the contract's state (B2.1).
+# for the contract's state (B2.1); the conforming and the 2:1 face lists of
+# the DG build, read for the state's neighbors (B2.2).
 
 "The root directory of the Jexpresso source this process loaded."
 jexpresso_root() = pkgdir(Jexpresso)
@@ -486,6 +487,39 @@ function mesh_boundary_edges(mesh)
     end
     return tags, xs, ys
 end
+
+"""
+    mesh_conforming_faces(mesh)
+
+The conforming face list of the DG build: for each face its two elements and
+each one's slice of the face, as the solver's own four vectors (`dg_face_eL`,
+`dg_face_eR`, `dg_face_lfL`, `dg_face_lfR`). The elements are the solver's
+1-based ids. A slice is 1 for x-min, 2 for x-max, 3 for y-min and 4 for y-max
+(`meshStructs.jl` lines 257 to 263). A face across the wrap of a natively
+periodic mesh is a row like any other (`mesh.jl` lines 5576 to 5609). The
+vectors are the solver's: the caller reads them and writes nothing.
+"""
+mesh_conforming_faces(mesh) =
+    (mesh.dg_face_eL, mesh.dg_face_eR, mesh.dg_face_lfL, mesh.dg_face_lfR)
+
+"""
+    mesh_mortar_faces(mesh)
+
+The 2:1 face list of the DG build, one entry per child half: the child, the
+parent, `half`, and the child's and the parent's slice of the face, as the
+solver's own five vectors (`dg_ncf_c`, `dg_ncf_p`, `dg_ncf_half`,
+`dg_ncf_lfc`, `dg_ncf_lfp`). `half` is 1 for the child on the upper half of
+the parent's side and 2 for the lower: the mesh reader takes it from p4est's
+glue and turns it over on the parent's y faces (`mesh.jl` lines 2578 to
+2587), and the flux uses it as the half of `interp`
+(`src/kernel/operators/dg_fluxes.jl` lines 297 to 308). The vectors are the
+solver's: the caller reads them and writes nothing.
+"""
+mesh_mortar_faces(mesh) =
+    (mesh.dg_ncf_c, mesh.dg_ncf_p, mesh.dg_ncf_half, mesh.dg_ncf_lfc, mesh.dg_ncf_lfp)
+
+"The number of 2:1 parent faces: one row of `dg_ncfp_p` for each."
+mesh_mortar_parent_count(mesh) = length(mesh.dg_ncfp_p)
 
 "The number of solution variables: the parameters' `neqs`."
 solver_nvar(params) = Int(params.neqs)

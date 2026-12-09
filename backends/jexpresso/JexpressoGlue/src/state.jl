@@ -1,7 +1,8 @@
 # The contract's state, read from the mesh a run is on: the levels, the
-# geometry and the globals (bridge roadmap B2.1; the solver contract v2,
-# section 5.3). Position p of every array is the solver's element p + 1, and
-# the order changes at every adapt.
+# geometry and the globals (bridge roadmap B2.1) and the face neighbors
+# (B2.2; the solver contract v2, sections 5.2 and 5.3). Position p of every
+# array is the solver's element p + 1, an index held in an array is a
+# position, and the order changes at every adapt.
 #
 # Every array returned from here is made for that call and never written
 # again. Python holds a returned array as a view of Julia's memory and
@@ -97,22 +98,141 @@ function walled_axes(tags, xs::AbstractMatrix, ys::AbstractMatrix, lo, hi; rtol:
 end
 
 """
-The contract's state on the mesh a run is on, as far as B2.1 builds it
+    face_between(centroid, h, lo, hi, periodic, p, q; rtol=STATE_RTOL)
+
+The face of element `p` that element `q` is on, and whether the two touch
+through the periodic wrap, as `(face, wrap)`. The face is the contract's,
+`2 * axis + side` with x as axis 0 and the minimum as side 0: 0 is x-min, 1
+x-max, 2 y-min and 3 y-max. The face of `q` that `p` is on is `xor(face, 1)`.
+`p` and `q` are rows of `centroid` and `h`.
+
+Along an axis, with s = -1 on p's minimum side and +1 on its maximum,
+`delta = c_q - c_p - s * (h_p + h_q) / 2` is 0 when q is adjacent and
+`-s * L` when it is adjacent through the wrap, L being the domain's extent
+(the solver contract v2, section 5.6, M5). Along the face the two must
+overlap: their centers differ by at most half the difference of their sizes.
+
+Refused: two elements that touch in no way, and two that touch in more than
+one, which a periodic axis two elements wide gives.
+"""
+function face_between(centroid::AbstractMatrix, h::AbstractMatrix, lo, hi, periodic,
+                      p::Integer, q::Integer; rtol::Real=STATE_RTOL)
+    found = 0
+    face = -1
+    wrap = false
+    for axis in 1:2
+        t = 3 - axis
+        extent = hi[axis] - lo[axis]
+        tol = rtol * extent
+        abs(centroid[q, t] - centroid[p, t]) <= abs(h[p, t] - h[q, t]) / 2 + rtol * (hi[t] - lo[t]) || continue
+        for side in 0:1
+            s = 2 * side - 1
+            delta = centroid[q, axis] - centroid[p, axis] - s * (h[p, axis] + h[q, axis]) / 2
+            adjacent = abs(delta) <= tol
+            across = periodic[axis] && abs(delta + s * extent) <= tol
+            (adjacent || across) || continue
+            found += adjacent + across
+            face = 2 * (axis - 1) + side
+            wrap = across
+        end
+    end
+    found == 1 ||
+        error("Elements $p and $q touch in $found ways, and a face joins two elements in exactly one. Their centers are $(centroid[p, :]) and $(centroid[q, :]) and their sizes $(h[p, :]) and $(h[q, :]).")
+    return face, wrap
+end
+
+"""
+    face_neighbors(conforming, mortar, centroid, h, lo, hi, periodic; rtol=STATE_RTOL)
+
+The contract's `neighbors`, `(n, 4, 2)` of `Int32`, and `neighbor_wrap`,
+`(n, 4)` of `Bool`, as two fresh arrays (the solver contract v2, sections 5.2
+and 5.3). `conforming` and `mortar` are the face lists as
+`mesh_conforming_faces` and `mesh_mortar_faces` return them, with the
+solver's 1-based element ids. An entry is a position, the element's id less
+one, and -1 where there is no neighbor. A neighbor of the same size or
+larger is in slot 0. Two smaller ones fill both slots, the one on the lower
+half of the face in slot 0. A side in neither list keeps -1 in both slots.
+
+Which face and which slot are worked out from `centroid` and `h` by
+`face_between`, never from the solver's slice ids or its `half`. Those are
+compared with the result, and a difference stops the call: it means the
+solver's conventions are no longer the ones this file was read against.
+
+Refused: what `face_between` refuses; a slot that two list entries claim; a
+slice id or a `half` that disagrees with the coordinates.
+"""
+function face_neighbors(conforming, mortar, centroid::AbstractMatrix, h::AbstractMatrix, lo, hi, periodic;
+                        rtol::Real=STATE_RTOL)
+    n = size(centroid, 1)
+    eL, eR, lfL, lfR = conforming
+    child, parent, half, lfc, lfp = mortar
+    length(eL) == length(eR) == length(lfL) == length(lfR) ||
+        error("The conforming face list's four vectors have different lengths.")
+    length(child) == length(parent) == length(half) == length(lfc) == length(lfp) ||
+        error("The 2:1 face list's five vectors have different lengths.")
+    neighbors = fill(Int32(-1), n, 4, 2)
+    neighbor_wrap = fill(false, n, 4)
+
+    # The one place a solver id becomes a contract position: element `other`
+    # is position `other - 1`. `e` indexes the arrays, which are 1-based here.
+    function place!(e, face, slot, other, wrap)
+        neighbors[e, face + 1, slot + 1] == -1 ||
+            error("Element $e has a neighbor in slot $slot of face $face already, and element $other is listed for it too.")
+        neighbors[e, face + 1, slot + 1] = Int32(other - 1)
+        neighbor_wrap[e, face + 1] = wrap
+        return nothing
+    end
+
+    for f in eachindex(eL)
+        a, b = Int(eL[f]), Int(eR[f])
+        face, wrap = face_between(centroid, h, lo, hi, periodic, a, b; rtol)
+        back = xor(face, 1)
+        (lfL[f] == face + 1 && lfR[f] == back + 1) ||
+            error("Conforming face $f joins elements $a and $b on faces $face and $back by their coordinates, and the solver's slices $(lfL[f]) and $(lfR[f]) say faces $(lfL[f] - 1) and $(lfR[f] - 1).")
+        place!(a, face, 0, b, wrap)
+        place!(b, back, 0, a, wrap)
+    end
+
+    for idx in eachindex(child)
+        c, p = Int(child[idx]), Int(parent[idx])
+        face, wrap = face_between(centroid, h, lo, hi, periodic, c, p; rtol)
+        back = xor(face, 1)
+        # The axis along the face: y for an x face (0, 1), x for a y face (2, 3).
+        t = 2 - div(face, 2)
+        slot = centroid[c, t] > centroid[p, t] ? 1 : 0
+        (lfc[idx] == face + 1 && lfp[idx] == back + 1) ||
+            error("2:1 entry $idx joins child $c and parent $p on faces $face and $back by their coordinates, and the solver's slices $(lfc[idx]) and $(lfp[idx]) say faces $(lfc[idx] - 1) and $(lfp[idx] - 1).")
+        half[idx] == 2 - slot ||
+            error("2:1 entry $idx puts child $c on the $(slot == 1 ? "upper" : "lower") half of parent $p's face $back by their coordinates, and the solver's half is $(half[idx]).")
+        place!(c, face, 0, p, wrap)
+        place!(p, back, slot, c, wrap)
+    end
+    return neighbors, neighbor_wrap
+end
+
+"""
+The contract's state on the mesh a run is on, as far as B2.2 builds it
 (the solver contract v2, section 5.3). The field names are the contract's.
 Every per-element array has the element count as its first axis, and
 position p is the solver's element p + 1.
 
-`level` is the solver's `ad_lvl`. `centroid` and `h` are `(n_active, 2)`,
-from each element's corner nodes. `attributes` has no column: advection has
-no per-element attribute. `dt_stable` is the step the next solve is handed,
-which follows the finest level present. `periodic` says, for x and for y,
-that the axis carries no wall.
+`level` is the solver's `ad_lvl`. `neighbors` is `(n_active, 4, 2)` and
+`neighbor_wrap` `(n_active, 4)`, as `face_neighbors` makes them: the faces
+are x-min, x-max, y-min and y-max, an entry is a position, and -1 is no
+neighbor. `centroid` and `h` are `(n_active, 2)`, from each element's corner
+nodes. `attributes` has no column: advection has no per-element attribute.
+`dt_stable` is the step the next solve is handed, which follows the finest
+level present. `periodic` says, for x and for y, that the axis carries no
+wall.
 
-Not here yet: `mesh_epoch`, `neighbors`, `neighbor_wrap`, `family`,
-`can_refine` and `can_coarsen`.
+It is built by keyword, so no value can land in another field's place.
+
+Not here yet: `mesh_epoch`, `family`, `can_refine` and `can_coarsen`.
 """
-struct MeshState
+Base.@kwdef struct MeshState
     level::Vector{Int32}
+    neighbors::Array{Int32,3}
+    neighbor_wrap::Matrix{Bool}
     centroid::Matrix{Float64}
     h::Matrix{Float64}
     attributes::Matrix{Float64}
@@ -139,7 +259,10 @@ adapted one. The run is not changed. Every array in the result is made here
 and is never written again, so a result that is kept stays as it was read.
 
 Refused: a mesh that is not two-dimensional; elements that are not
-axis-aligned rectangles; and a boundary-edge list `walled_axes` refuses.
+axis-aligned rectangles; a boundary-edge list `walled_axes` refuses; face
+lists `face_neighbors` refuses; a count of sides with two neighbors that is
+not the mesh's count of 2:1 parent faces; and a count of sides with no
+neighbor that is not the mesh's count of boundary edges.
 """
 function mesh_state(run::RunningCase)
     mesh = run_mesh(run)
@@ -157,23 +280,37 @@ function mesh_state(run::RunningCase)
     centroid, h = element_geometry(xs, ys)
     tags, edge_xs, edge_ys = mesh_boundary_edges(mesh)
     walled = walled_axes(tags, edge_xs, edge_ys, lo, hi)
+    periodic = map(!, walled)
+
+    neighbors, neighbor_wrap = face_neighbors(mesh_conforming_faces(mesh), mesh_mortar_faces(mesh),
+                                              centroid, h, lo, hi, periodic)
+    # A side holds two neighbors exactly where it is a 2:1 parent face, and
+    # none exactly where it is a boundary edge: a side in no face list is a wall.
+    doubled = count(>=(0), view(neighbors, :, :, 2))
+    doubled == mesh_mortar_parent_count(mesh) ||
+        error("$doubled element sides hold two neighbors and the mesh has $(mesh_mortar_parent_count(mesh)) 2:1 parent faces.")
+    bare = count(==(-1), view(neighbors, :, :, 1))
+    bare == length(tags) ||
+        error("$bare element sides have no neighbor and the mesh has $(length(tags)) boundary edges.")
 
     return MeshState(
-        Int32.(levels),
-        centroid,
-        h,
-        Matrix{Float64}(undef, counts.nelem, 0),
-        counts.nelem,
-        counts.nsd,
-        solver_nvar(run.prob.p),
-        Int(inputs[:amr_max_level]),
-        run.time,
-        Float64(inputs[:amr_freq] * inputs[:Δt]),
-        Float64(inputs[:Δt]),
-        Int(inputs[:amr_freq]),
-        Float64(solver_step(inputs, mesh)),
-        lo,
-        hi,
-        map(!, walled),
+        level=Int32.(levels),
+        neighbors=neighbors,
+        neighbor_wrap=neighbor_wrap,
+        centroid=centroid,
+        h=h,
+        attributes=Matrix{Float64}(undef, counts.nelem, 0),
+        n_active=counts.nelem,
+        ndim=counts.nsd,
+        nvar=solver_nvar(run.prob.p),
+        max_level=Int(inputs[:amr_max_level]),
+        time=run.time,
+        interval_T=Float64(inputs[:amr_freq] * inputs[:Δt]),
+        dt_base=Float64(inputs[:Δt]),
+        amr_freq=Int(inputs[:amr_freq]),
+        dt_stable=Float64(solver_step(inputs, mesh)),
+        domain_lo=lo,
+        domain_hi=hi,
+        periodic=periodic,
     )
 end
