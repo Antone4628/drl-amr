@@ -23,6 +23,15 @@
 #   julia --project=<Jexpresso> swe_h1_order.jl decompose <statefile> [<statefile> ...]
 #       For ShallowWater state files: the error against the closed-basin
 #       oracle at the file's time, split into its basin mean and the rest.
+#   julia --project=<Jexpresso> swe_h1_order.jl odd <+A statefile> <-A statefile> [<+A statefile> <-A statefile>]
+#       The odd part of two ShallowWater runs at amplitudes +A and -A, per
+#       unit amplitude, against the closed-basin oracle at unit amplitude;
+#       its mirror-antisymmetric part, its basin mean, and the even part's
+#       basin mean. With a second pair (the same mesh at another dt), the
+#       change between the two pairs.
+#   julia --project=<Jexpresso> swe_h1_order.jl synth <template statefile> <amp> <scale> <offset_m> <tilt_m> <out statefile>
+#       h0 + scale * eta_B(amp) + offset + tilt * (x / L - 1/2) on the
+#       template's mesh and time, written as a state file of amplitude amp.
 #   eqs: ShallowWater or AdvDiff. case: a directory under problems/<eqs>/ of
 #   the Jexpresso clone, which supplies its own :gmsh_filename.
 #   amp: the case's amplitude (checked against the case for ShallowWater; 1.0
@@ -351,6 +360,176 @@ if MODE == "decompose"
         p13("DECOMP_SECONDS", t_c)
     end
     println("P13_END order decompose")
+    exit(0)
+end
+
+# ---------------------------------------------------------------------------
+# The odd part of two runs at amplitudes +A and -A. For ShallowWater state
+# files hp (amplitude A > 0) and hm (amplitude -A) of one mesh and time:
+#   O = (hp - hm) / (2A)    the odd part per unit amplitude (h0 cancels),
+#   V = (hp + hm) / 2 - h0  the even part, in metres.
+# Against the closed-basin oracle at unit amplitude, eta1, at the files' time:
+#   E = ||O - eta1|| / ||eta1||, by the mesh's own quadrature;
+#   ||(O - O o M) / 2|| / ||eta1||, with M the mirror x -> L - x;
+#   the basin mean of O - eta1, relative, and the rest;
+#   the basin mean of V in metres (the drift).
+# With a second pair, the same mesh at another dt, it also reports
+#   ||O' - O|| / ||eta1|| and |E' - E| / E.
+# ---------------------------------------------------------------------------
+function same_mesh(S, T)
+    (S.nelem == T.nelem && S.ngl == T.ngl && S.npoin == T.npoin) || return false
+    return isequal(S.x, T.x) && isequal(S.y, T.y) && isequal(S.conn, T.conn) &&
+           isequal(S.w, T.w) && isequal(S.Je, T.Je)
+end
+
+# The closed-basin oracle at unit amplitude at a state file's nodes and time,
+# through the basin's symmetry, as in the other modes.
+function oracle_unit(S)
+    ex = zeros(S.npoin)
+    cache = Dict{Tuple{Int,Int},Float64}()
+    for ip in 1:S.npoin
+        x = S.x[ip]; y = S.y[ip]
+        fx = min(x, BL - x); fy = min(y, BL - y)
+        a, b = fx <= fy ? (fx, fy) : (fy, fx)
+        key = (round(Int, a * 1e8), round(Int, b * 1e8))
+        ex[ip] = get!(cache, key) do
+            eta_basin(a, b, S.t; amp = 1.0, nring = 1)
+        end
+    end
+    return ex
+end
+
+# Mirror pairs from a state file's arrays, by the rule of mirror_pairs in
+# swe_h1_probes.jl: the mirror element is the one whose centroid is the image
+# of this element's centroid, keyed to the metre, and inside it the node
+# whose coordinates are the image within tol.
+function state_mirror_pairs(S, mapxy; tol = 1e-6)
+    key(p) = (round(Int, p[1]), round(Int, p[2]))
+    byc = Dict{Tuple{Int,Int},Int}()
+    for e in 1:S.nelem
+        byc[key(centroid(S, e))] = e
+    end
+    pairs = Tuple{Int,Int}[]
+    unpaired = 0
+    for e in 1:S.nelem
+        e2 = get(byc, key(mapxy(centroid(S, e)...)), 0)
+        if e2 == 0
+            unpaired += S.ngl^2
+            continue
+        end
+        for j in 1:S.ngl, i in 1:S.ngl
+            ip = S.conn[e, i, j]
+            tx, ty = mapxy(S.x[ip], S.y[ip])
+            found = 0
+            for j2 in 1:S.ngl, i2 in 1:S.ngl
+                ip2 = S.conn[e2, i2, j2]
+                if abs(S.x[ip2] - tx) <= tol && abs(S.y[ip2] - ty) <= tol
+                    found = ip2
+                    break
+                end
+            end
+            if found == 0
+                unpaired += 1
+            else
+                push!(pairs, (ip, found))
+            end
+        end
+    end
+    return pairs, unpaired
+end
+
+# int f by a state file's quadrature.
+function integ_state(S, f)
+    s = 0.0
+    for e in 1:S.nelem, j in 1:S.ngl, i in 1:S.ngl
+        s += S.w[i] * S.w[j] * S.Je[e, i, j] * f[S.conn[e, i, j]]
+    end
+    return s
+end
+
+function odd_pair(pp, pm)
+    P = read_state(pp)
+    M = read_state(pm)
+    (P.eqs == 1 && M.eqs == 1) || error("odd: ShallowWater state files only")
+    same_mesh(P, M) || error("odd: $pp and $pm are not on the same mesh")
+    (P.t == M.t && P.q0 == M.q0) || error("odd: different times or rest depths")
+    A = P.amp
+    (A > 0 && M.amp == -A) || error("odd: amplitudes $(P.amp) and $(M.amp) are not A and -A")
+    O = (P.q .- M.q) ./ (2A)
+    V = (P.q .+ M.q) ./ 2 .- P.q0
+    return P, A, O, V
+end
+
+function run_odd(paths)
+    length(paths) in (2, 4) || error("odd: two or four state files")
+    S, A, O, V = odd_pair(paths[1], paths[2])
+    p13("ODD_STATES", paths[1], paths[2], "nelem=", S.nelem, "ngl=", S.ngl, "A=", A, "t=", S.t)
+    ex = oracle_unit(S)
+    nx = l2norm(ex, S.conn, S.w, S.Je)
+    err = O .- ex
+    ne = l2norm(err, S.conn, S.w, S.Je)
+    E = ne / nx
+    p13("ODD_ERR", "rel=", E, "abs=", ne, "norm_exact=", nx, "max_abs=", maximum(abs, err))
+
+    pairs, unpaired = state_mirror_pairs(S, (x, y) -> (BL - x, y))
+    p13("ODD_MIRROR_PAIRS", length(pairs), "unpaired=", unpaired)
+    d = zeros(S.npoin)
+    for (a, b) in pairs
+        d[a] = (O[a] - O[b]) / 2
+    end
+    p13("ODD_ANTISYM_X", "rel=", l2norm(d, S.conn, S.w, S.Je) / nx, "max_abs=", maximum(abs, d))
+
+    area = integ_state(S, ones(S.npoin))
+    m = integ_state(S, err) / area
+    p13("ODD_MEAN", "mean=", m, "rel_mean_part=", abs(m) * sqrt(area) / nx,
+        "rel_rest=", l2norm(err .- m, S.conn, S.w, S.Je) / nx)
+    p13("EVEN_MEAN", "drift_m=", integ_state(S, V) / area, "max_abs_even=", maximum(abs, V))
+
+    if length(paths) == 4
+        S2, A2, O2, V2 = odd_pair(paths[3], paths[4])
+        same_mesh(S, S2) || error("odd: the second pair is on another mesh")
+        (S2.t == S.t && A2 == A) || error("odd: the second pair has another time or amplitude")
+        p13("ODD_STATES_2", paths[3], paths[4])
+        E2 = l2norm(O2 .- ex, S.conn, S.w, S.Je) / nx
+        p13("ODD_ERR_2", "rel=", E2)
+        p13("ODD_DT", "rel_field_change=", l2norm(O2 .- O, S.conn, S.w, S.Je) / nx,
+            "rel_error_change=", abs(E2 - E) / E)
+        p13("EVEN_MEAN_2", "drift_m=", integ_state(S, V2) / area, "max_abs_even=", maximum(abs, V2))
+    end
+end
+
+if MODE == "odd"
+    t_o = @elapsed run_odd(ARGS[2:end])
+    p13("ODD_SECONDS", t_o)
+    println("P13_END order odd")
+    exit(0)
+end
+
+# A synthetic state for the odd mode's control: h0 + scale * eta_B(amp, t)
+# + offset + tilt * (x / L - 1/2) on the template's mesh and time.
+function run_synth(tpl, amp, scale, offset, tilt, out)
+    S = read_state(tpl)
+    S.eqs == 1 || error("synth: ShallowWater template only")
+    ex = oracle_unit(S)
+    q = [S.q0 + scale * (amp * ex[ip]) + offset + tilt * (S.x[ip] / BL - 0.5) for ip in 1:S.npoin]
+    open(out, "w") do io
+        write(io, Int64(MAGIC), Int64(1), Int64(S.nelem), Int64(S.ngl), Int64(S.npoin))
+        write(io, Float64(amp), Float64(S.q0), Float64(S.t))
+        write(io, S.x)
+        write(io, S.y)
+        write(io, S.conn)
+        write(io, S.w)
+        write(io, S.Je)
+        write(io, q)
+    end
+    p13("SYNTH", out, "amp=", amp, "scale=", scale, "offset=", offset, "tilt=", tilt,
+        "t=", S.t, "bytes=", filesize(out))
+end
+
+if MODE == "synth"
+    run_synth(ARGS[2], parse(Float64, ARGS[3]), parse(Float64, ARGS[4]),
+              parse(Float64, ARGS[5]), parse(Float64, ARGS[6]), ARGS[7])
+    println("P13_END order synth")
     exit(0)
 end
 
