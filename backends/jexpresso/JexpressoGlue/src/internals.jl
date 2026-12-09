@@ -11,7 +11,9 @@
 # hook, the rebuild with flags and the output callback (B1.3); the mesh's
 # counts, levels, corner coordinates, extrema and boundary-edge list, read
 # for the contract's state (B2.1); the conforming and the 2:1 face lists of
-# the DG build, read for the state's neighbors (B2.2).
+# the DG build, read for the state's neighbors (B2.2); the forest of the
+# model a run holds, walked for the state's families, and the wrapper
+# package's directory and version (B2.3).
 
 "The root directory of the Jexpresso source this process loaded."
 jexpresso_root() = pkgdir(Jexpresso)
@@ -523,3 +525,82 @@ mesh_mortar_parent_count(mesh) = length(mesh.dg_ncfp_p)
 
 "The number of solution variables: the parameters' `neqs`."
 solver_nvar(params) = Int(params.neqs)
+
+# --- The forest of a run's model, read for the contract's families ---------------
+# The model is GridapP4est's `OctreeDistributedDiscreteModel`, a mutable struct
+# that holds the p4est forest of the mesh it describes as a raw pointer
+# (`ptr_pXest`; OctreeDistributedDiscreteModels.jl lines 284 to 348 of the
+# verified package). Its finalizer destroys the forest (lines 492 to 509), so
+# the pointer is read only while the model is held, under `GC.@preserve`, and
+# nothing read through it leaves this file. The solver reads the same two
+# fields for its checkpoint (src/io/write_output.jl lines 1557 to 1558) and
+# walks the forest in this order to refill its levels at a restart
+# (`read_ad_lvl_from_p4est`, src/kernel/mesh/mesh.jl lines 6247 to 6268).
+# Indices into a forest's trees and a tree's leaves are 0-based
+# (P4est_wrapper's api_fixes.jl lines 11 to 21 and 45 to 53).
+
+"The version of P4est_wrapper that Jexpresso loaded."
+p4est_wrapper_version() = pkgversion(Jexpresso.P4est_wrapper)
+
+"The package directory of the P4est_wrapper that Jexpresso loaded."
+p4est_wrapper_root() = pkgdir(Jexpresso.P4est_wrapper)
+
+"""
+    forest_leaves(model)
+
+The leaves of the model's forest in p4est's order, tree by tree: for each
+leaf its tree (0-based) and its level, as two `Vector{Int}`, and `starts`,
+the 1-based index of the first of every four consecutive leaves of one tree
+that p4est calls a family (`p4est_quadrant_is_family`, the test its coarsening
+applies). Leaf k is the solver's element k: GridapP4est numbers a model's
+cells by this walk (PXestTypeMethods.jl lines 367 to 379 and 2157 to 2180).
+
+Refused: a forest that is not a 2D p4est; one on more than one rank; a tree
+whose own offset is not the walk's count; and a walk whose count of leaves
+is not the forest's own.
+"""
+function forest_leaves(model)
+    model.pXest_type isa Jexpresso.GridapP4est.P4estType ||
+        error("The model's forest is a $(typeof(model.pXest_type)); JexpressoGlue walks a 2D p4est only.")
+    ptr = model.ptr_pXest
+    (ptr isa Ptr{Jexpresso.P4est_wrapper.p4est_t} && ptr != C_NULL) ||
+        error("The model's forest pointer is a $(typeof(ptr)), or null; JexpressoGlue walks a live 2D p4est only.")
+    tree_of = Int[]
+    level = Int[]
+    starts = Int[]
+    GC.@preserve model begin
+        forest = unsafe_load(ptr)
+        forest.mpisize == 1 ||
+            error("The forest is on $(forest.mpisize) ranks; JexpressoGlue walks a forest on one.")
+        for t in Int(forest.first_local_tree):Int(forest.last_local_tree)
+            tree = unsafe_load(Jexpresso.P4est_wrapper.p4est_tree_array_index(forest.trees, t))
+            leaves = Int(tree.quadrants.elem_count)
+            base = length(level)
+            tree.quadrants_offset == base ||
+                error("Tree $t starts at leaf $(tree.quadrants_offset) by its own offset and at leaf $base by the walk.")
+            for i in 0:leaves-1
+                leaf = unsafe_load(Jexpresso.P4est_wrapper.p4est_quadrant_array_index(tree.quadrants, i))
+                push!(tree_of, t)
+                push!(level, Int(leaf.level))
+            end
+            # A family is four consecutive leaves of one tree, so the scan
+            # never looks across a tree's end.
+            j = 0
+            while j + 3 < leaves
+                q0 = Jexpresso.P4est_wrapper.p4est_quadrant_array_index(tree.quadrants, j)
+                q1 = Jexpresso.P4est_wrapper.p4est_quadrant_array_index(tree.quadrants, j + 1)
+                q2 = Jexpresso.P4est_wrapper.p4est_quadrant_array_index(tree.quadrants, j + 2)
+                q3 = Jexpresso.P4est_wrapper.p4est_quadrant_array_index(tree.quadrants, j + 3)
+                if Jexpresso.P4est_wrapper.p4est_quadrant_is_family(q0, q1, q2, q3) != 0
+                    push!(starts, base + j + 1)
+                    j += 4
+                else
+                    j += 1
+                end
+            end
+        end
+        length(level) == forest.local_num_quadrants ||
+            error("The walk found $(length(level)) leaves and the forest holds $(forest.local_num_quadrants).")
+    end
+    return (tree=tree_of, level=level, starts=starts)
+end

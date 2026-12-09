@@ -16,6 +16,8 @@ const B11_EXPECTED = [
     "problems/AbstractEquations.jl" => "c52ddfc9ea1bce163f291abc7a2f8a988fbb7fd2",
     "GridapP4est version" => "0.3.11",
     "GridapP4est slug" => "qMapF",
+    "P4est_wrapper version" => "0.2.5",
+    "P4est_wrapper slug" => "J31xc",
 ]
 const B11_VARIABLE = "JEXPRESSO_GLUE_UNVERIFIED"
 const B11_FAILED = Ref(0)
@@ -168,3 +170,4 @@ for line in sort([string(id.name, '\t', something(pkgversion(m), "none")) for (i
 end
 
 b11_finish()
+

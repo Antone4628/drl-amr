@@ -14,8 +14,9 @@ const VERIFIED_COMMIT = "0d48a80d1fdd11cbe60670602767e610fca9f4c0"
 """
 The verified source, one `name => value` pair per field: git's tree hash of
 `src`, git's blob hash of the two package files that live outside `src`, and
-the GridapP4est that Jexpresso's manifest pins, by version and by the name of
-its package directory.
+the two packages the glue reaches through Jexpresso, GridapP4est and
+P4est_wrapper, each as Jexpresso's manifest pins it: by version and by the
+name of its package directory.
 """
 const VERIFIED = [
     "src" => "3173f034e6bbbf7aa619f9840ce99ac3e4d15f77",
@@ -23,14 +24,16 @@ const VERIFIED = [
     "problems/AbstractEquations.jl" => "c52ddfc9ea1bce163f291abc7a2f8a988fbb7fd2",
     "GridapP4est version" => "0.3.11",
     "GridapP4est slug" => "qMapF",
+    "P4est_wrapper version" => "0.2.5",
+    "P4est_wrapper slug" => "J31xc",
 ]
 
 """
     fingerprint(root)
 
 The same fields as `VERIFIED`, computed from the Jexpresso source under `root`
-and from the GridapP4est this process loaded. A path that does not exist gives
-the value `"missing"`.
+and from the GridapP4est and the P4est_wrapper this process loaded. A path
+that does not exist gives the value `"missing"`.
 """
 function fingerprint(root::AbstractString)
     tree(rel) = (p = joinpath(root, rel); isdir(p) ? tree_hex(p) : "missing")
@@ -41,6 +44,8 @@ function fingerprint(root::AbstractString)
         "problems/AbstractEquations.jl" => blob("problems/AbstractEquations.jl"),
         "GridapP4est version" => string(gridapp4est_version()),
         "GridapP4est slug" => basename(gridapp4est_root()),
+        "P4est_wrapper version" => string(p4est_wrapper_version()),
+        "P4est_wrapper slug" => basename(p4est_wrapper_root()),
     ]
 end
 
@@ -77,9 +82,9 @@ const UNVERIFIED_VARIABLE = "JEXPRESSO_GLUE_UNVERIFIED"
 """
     verify_source(root; expected=VERIFIED)
 
-Throw unless the Jexpresso source under `root` and the loaded GridapP4est are
-the ones in `expected`. With `JEXPRESSO_GLUE_UNVERIFIED=1` in the environment,
-warn with the same text and return.
+Throw unless the Jexpresso source under `root` and the loaded GridapP4est and
+P4est_wrapper are the ones in `expected`. With `JEXPRESSO_GLUE_UNVERIFIED=1`
+in the environment, warn with the same text and return.
 """
 function verify_source(root::AbstractString; expected=VERIFIED)
     found = mismatches(fingerprint(root), expected)

@@ -1,8 +1,9 @@
 # The contract's state, read from the mesh a run is on: the levels, the
-# geometry and the globals (bridge roadmap B2.1) and the face neighbors
-# (B2.2; the solver contract v2, sections 5.2 and 5.3). Position p of every
-# array is the solver's element p + 1, an index held in an array is a
-# position, and the order changes at every adapt.
+# geometry and the globals (bridge roadmap B2.1), the face neighbors (B2.2)
+# and the sibling families with the two masks (B2.3; the solver contract v2,
+# sections 5.2 and 5.3). Position p of every array is the solver's element
+# p + 1, an index held in an array is a position, and the order changes at
+# every adapt.
 #
 # Every array returned from here is made for that call and never written
 # again. Python holds a returned array as a view of Julia's memory and
@@ -211,7 +212,75 @@ function face_neighbors(conforming, mortar, centroid::AbstractMatrix, h::Abstrac
 end
 
 """
-The contract's state on the mesh a run is on, as far as B2.2 builds it
+    family_rows(starts, tree, level, centroid, h, lo, hi; rtol=STATE_RTOL)
+
+The contract's `family`, `(n, 4)` of `Int32`, and `can_coarsen`, `n` of
+`Bool`, as two fresh arrays (the solver contract v2, sections 5.2 and 5.3).
+`starts`, `tree` and `level` are the forest's leaves as `forest_leaves`
+returns them: leaf k is element k, and each entry of `starts` is the first of
+four consecutive leaves that p4est calls a family. A member's row holds the
+positions of all four, its own included, in child order: c = ix + 2 iy, each
+bit 0 on the lower half. An element in no family keeps -1 in all four, and
+`can_coarsen` is true exactly where the row is filled.
+
+Which leaves are a family is the forest's word. Which member is which child
+is worked out here from `centroid`, never from p4est's child id: a tree's own
+frame can be turned against x and y. The four must also be the four quadrants
+of one cell by `centroid` and `h`, and a family that is not stops the call:
+it means leaf k is no longer element k.
+
+Refused: a family that runs past the last element, or whose members are in
+two trees or at two levels, or at level 0; a member that another family has
+claimed; and four members that are not the four quadrants of one cell.
+"""
+function family_rows(starts, tree, level, centroid::AbstractMatrix, h::AbstractMatrix, lo, hi;
+                     rtol::Real=STATE_RTOL)
+    n = size(centroid, 1)
+    length(tree) == length(level) == n ||
+        error("The forest has $(length(tree)) leaves with $(length(level)) levels, and the mesh has $n elements.")
+    tolx, toly = rtol * (hi[1] - lo[1]), rtol * (hi[2] - lo[2])
+    family = fill(Int32(-1), n, 4)
+    can_coarsen = fill(false, n)
+
+    # The one writer of both arrays: every member of a family gets the same row.
+    function place!(members, row)
+        for e in members
+            for c in 1:4
+                family[e, c] = row[c]
+            end
+            can_coarsen[e] = true
+        end
+        return nothing
+    end
+
+    for s in starts
+        (1 <= s && s + 3 <= n) ||
+            error("A family is said to start at leaf $s, and the mesh has $n elements.")
+        members = s:s+3
+        (level[s] >= 1 && all(e -> tree[e] == tree[s] && level[e] == level[s], members)) ||
+            error("Leaves $s to $(s + 3) are called a family, and they are in trees $(tree[members]) at levels $(level[members]).")
+        any(e -> can_coarsen[e], members) &&
+            error("Leaves $s to $(s + 3) are called a family, and one of them is in another family already.")
+        mx = sum(centroid[e, 1] for e in members) / 4
+        my = sum(centroid[e, 2] for e in members) / 4
+        row = fill(Int32(-1), 4)
+        for e in members
+            dx = centroid[e, 1] - mx
+            dy = centroid[e, 2] - my
+            # A child's center is half its own size from its parent's center, on each axis.
+            quadrant = abs(abs(dx) - h[e, 1] / 2) <= tolx && abs(abs(dy) - h[e, 2] / 2) <= toly
+            c = (dx > 0 ? 1 : 0) + 2 * (dy > 0 ? 1 : 0)
+            (quadrant && row[c + 1] == -1) ||
+                error("Elements $s to $(s + 3) are called a family by the forest and are not the four quadrants of one cell: their centers are x = $(centroid[members, 1]) and y = $(centroid[members, 2]), and their sizes $(h[members, 1]) by $(h[members, 2]).")
+            row[c + 1] = Int32(e - 1)
+        end
+        place!(members, row)
+    end
+    return family, can_coarsen
+end
+
+"""
+The contract's state on the mesh a run is on, as far as B2.3 builds it
 (the solver contract v2, section 5.3). The field names are the contract's.
 Every per-element array has the element count as its first axis, and
 position p is the solver's element p + 1.
@@ -225,14 +294,23 @@ nodes. `attributes` has no column: advection has no per-element attribute.
 level present. `periodic` says, for x and for y, that the axis carries no
 wall.
 
+`family` is `(n_active, 4)`, as `family_rows` makes it: the positions of an
+element's four siblings in child order, its own included, or -1 in all four
+when they are not all leaves. `can_coarsen` is true where that row is
+filled, with no check of what balance would then do. `can_refine` is true
+where the level is below the deck's maximum.
+
 It is built by keyword, so no value can land in another field's place.
 
-Not here yet: `mesh_epoch`, `family`, `can_refine` and `can_coarsen`.
+Not here yet: `mesh_epoch`.
 """
 Base.@kwdef struct MeshState
     level::Vector{Int32}
     neighbors::Array{Int32,3}
     neighbor_wrap::Matrix{Bool}
+    family::Matrix{Int32}
+    can_refine::Vector{Bool}
+    can_coarsen::Vector{Bool}
     centroid::Matrix{Float64}
     h::Matrix{Float64}
     attributes::Matrix{Float64}
@@ -261,8 +339,10 @@ and is never written again, so a result that is kept stays as it was read.
 Refused: a mesh that is not two-dimensional; elements that are not
 axis-aligned rectangles; a boundary-edge list `walled_axes` refuses; face
 lists `face_neighbors` refuses; a count of sides with two neighbors that is
-not the mesh's count of 2:1 parent faces; and a count of sides with no
-neighbor that is not the mesh's count of boundary edges.
+not the mesh's count of 2:1 parent faces; a count of sides with no neighbor
+that is not the mesh's count of boundary edges; a forest `forest_leaves`
+refuses, or whose leaves do not number the elements, or one of whose leaves
+is not at its element's level; and families `family_rows` refuses.
 """
 function mesh_state(run::RunningCase)
     mesh = run_mesh(run)
@@ -293,17 +373,32 @@ function mesh_state(run::RunningCase)
     bare == length(tags) ||
         error("$bare element sides have no neighbor and the mesh has $(length(tags)) boundary edges.")
 
+    # Leaf k of the forest is element k of the mesh. Two things that would
+    # show it is not are checked at every call: the count, and each level.
+    leaves = forest_leaves(run.partitioned_model)
+    length(leaves.level) == counts.nelem ||
+        error("The forest has $(length(leaves.level)) leaves and the mesh has $(counts.nelem) elements.")
+    stale = findfirst(e -> leaves.level[e] != levels[e], 1:counts.nelem)
+    stale === nothing ||
+        error("Leaf $stale of the forest is at level $(leaves.level[stale]) and element $stale of the mesh is at level $(levels[stale]): the forest's order is not the mesh's.")
+    family, can_coarsen = family_rows(leaves.starts, leaves.tree, leaves.level, centroid, h, lo, hi)
+    max_level = Int(inputs[:amr_max_level])
+    can_refine = map(l -> l < max_level, levels)
+
     return MeshState(
         level=Int32.(levels),
         neighbors=neighbors,
         neighbor_wrap=neighbor_wrap,
+        family=family,
+        can_refine=can_refine,
+        can_coarsen=can_coarsen,
         centroid=centroid,
         h=h,
         attributes=Matrix{Float64}(undef, counts.nelem, 0),
         n_active=counts.nelem,
         ndim=counts.nsd,
         nvar=solver_nvar(run.prob.p),
-        max_level=Int(inputs[:amr_max_level]),
+        max_level=max_level,
         time=run.time,
         interval_T=Float64(inputs[:amr_freq] * inputs[:Δt]),
         dt_base=Float64(inputs[:Δt]),
