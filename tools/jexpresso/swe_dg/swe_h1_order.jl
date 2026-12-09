@@ -20,6 +20,9 @@
 #   julia --project=<Jexpresso> swe_h1_order.jl diff <statefile A> <statefile B>
 #       A evaluated at B's nodes by A's own element polynomials (B is the finer
 #       mesh, or the same mesh); the L2 difference on B's quadrature.
+#   julia --project=<Jexpresso> swe_h1_order.jl decompose <statefile> [<statefile> ...]
+#       For ShallowWater state files: the error against the closed-basin
+#       oracle at the file's time, split into its basin mean and the rest.
 #   eqs: ShallowWater or AdvDiff. case: a directory under problems/<eqs>/ of
 #   the Jexpresso clone, which supplies its own :gmsh_filename.
 #   amp: the case's amplitude (checked against the case for ShallowWater; 1.0
@@ -295,6 +298,59 @@ if MODE == "diff"
     t_d = @elapsed run_diff(ARGS[2], ARGS[3])
     p13("DIFF_SECONDS", t_d)
     println("P13_END order diff")
+    exit(0)
+end
+
+# ---------------------------------------------------------------------------
+# The error of a ShallowWater state file split into its basin mean and the
+# rest: e = (h - h0) - eta_B at the file's time; mean = int e / int 1, both
+# by the file's quadrature; ||e||^2 = ||mean||^2 + ||e - mean||^2.
+# ---------------------------------------------------------------------------
+function run_decompose(path)
+    S = read_state(path)
+    S.eqs == 1 || error("$path: decompose is for ShallowWater states")
+    p13("DECOMP_STATE", path, "nelem=", S.nelem, "ngl=", S.ngl, "amp=", S.amp, "t=", S.t)
+    ex = zeros(S.npoin)
+    cache = Dict{Tuple{Int,Int},Float64}()
+    for ip in 1:S.npoin
+        x = S.x[ip]; y = S.y[ip]
+        fx = min(x, BL - x); fy = min(y, BL - y)
+        a, b = fx <= fy ? (fx, fy) : (fy, fx)
+        key = (round(Int, a * 1e8), round(Int, b * 1e8))
+        ex[ip] = get!(cache, key) do
+            eta_basin(a, b, S.t; amp = S.amp, nring = 1)
+        end
+    end
+    pert = S.q .- S.q0
+    err = pert .- ex
+    one_ = ones(S.npoin)
+    area = l2norm(one_, S.conn, S.w, S.Je)^2
+    # Integrals by the quadrature: int f = sum w_i w_j Je f.
+    integ(f) = begin
+        s = 0.0
+        for e in 1:S.nelem, j in 1:S.ngl, i in 1:S.ngl
+            s += S.w[i] * S.w[j] * S.Je[e, i, j] * f[S.conn[e, i, j]]
+        end
+        s
+    end
+    mean_err = integ(err) / area
+    nx = l2norm(ex, S.conn, S.w, S.Je)
+    ne = l2norm(err, S.conn, S.w, S.Je)
+    nrest = l2norm(err .- mean_err, S.conn, S.w, S.Je)
+    p13("DECOMP_MASS", "area=", area, "int_pert=", integ(pert), "int_exact=", integ(ex),
+        "int_err=", integ(err))
+    p13("DECOMP", "rel_total=", ne / nx, "mean_err_m=", mean_err,
+        "rel_mean_part=", abs(mean_err) * sqrt(area) / nx,
+        "rel_rest=", nrest / nx, "abs_total=", ne, "abs_rest=", nrest, "norm_exact=", nx,
+        "max_abs_rest=", maximum(abs, err .- mean_err))
+end
+
+if MODE == "decompose"
+    for p in ARGS[2:end]
+        t_c = @elapsed run_decompose(p)
+        p13("DECOMP_SECONDS", t_c)
+    end
+    println("P13_END order decompose")
     exit(0)
 end
 
