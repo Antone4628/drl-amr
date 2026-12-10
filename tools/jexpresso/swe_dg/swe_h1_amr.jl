@@ -130,29 +130,45 @@ function leaves(mesh)
     return string(hash(v), base = 16)
 end
 
-function area(params)
+# The same quadrature as probe_mass (swe_h1_probes.jl), summed with
+# Neumaier's compensated summation, so that the sum's rounding stays near one
+# unit in the last place of the total and does not grow with the number of
+# terms. f(ip) gives the integrand at node ip.
+function quad_comp(f, params)
     ngl = params.mesh.ngl
-    a = 0.0
+    s = 0.0
+    c = 0.0
     for e in 1:params.mesh.nelem, j in 1:ngl, i in 1:ngl
-        a += params.ω[i] * params.ω[j] * params.metrics.Je[e, i, j]
+        x = params.ω[i] * params.ω[j] * params.metrics.Je[e, i, j] * f(params.mesh.connijk[e, i, j])
+        tt = s + x
+        if abs(s) >= abs(x)
+            c += (s - tt) + x
+        else
+            c += (x - tt) + s
+        end
+        s = tt
     end
-    return a
+    return s + c
 end
 
-# Mass, spread of the depth (largest minus smallest), mean offset from h0,
-# largest |hu| and |hv|, read from the state vector u with its own params.
+mass_comp(h, params) = quad_comp(ip -> h[ip], params)
+area(params) = quad_comp(ip -> 1.0, params)
+
+# Mass (compensated, and rung 1's probe_mass alongside), spread of the depth
+# (largest minus smallest), mean offset from h0, largest |hu| and |hv|, read
+# from the state vector u with its own params.
 function state_probes(u, params)
     npoin = params.mesh.npoin
     h = u[1:npoin]
-    m = probe_mass(h, params)
-    return (mass = m, spread = maximum(h) - minimum(h),
+    m = mass_comp(h, params)
+    return (mass = m, mass_naive = probe_mass(h, params), spread = maximum(h) - minimum(h),
             offset = m / area(params) - H0,
             hmin = minimum(h), hmax = maximum(h),
             hu = maximum(abs, u[npoin+1:2npoin]), hv = maximum(abs, u[2npoin+1:3npoin]))
 end
 
 function print_probes(tag, k, t, s)
-    p15(tag, "k=", k, "t=", t, "mass=", s.mass, "spread_m=", s.spread,
+    p15(tag, "k=", k, "t=", t, "mass=", s.mass, "mass_naive=", s.mass_naive, "spread_m=", s.spread,
         "spread_rel_h0=", s.spread / H0, "offset_m=", s.offset,
         "hmin=", s.hmin, "hmax=", s.hmax, "max_abs_hu=", s.hu, "max_abs_hv=", s.hv)
 end
@@ -276,13 +292,15 @@ function run_loop(inputs, params, u, model)
         consistent = (n1a - n1b == 4 * (r - c)) && nob == 0 && noa == 0
         nref += r; ncoa += c
         jump = (sa.mass - sb.mass) / sb.mass
+        jump_naive = (sa.mass_naive - sb.mass_naive) / sb.mass_naive
         jump_max = max(jump_max, abs(jump))
         p15("ADAPT", "k=", k, "t=", t, "nelem_before=", p.mesh.nelem, "nelem_after=", pa.mesh.nelem,
             "n0_before=", n0b, "n1_before=", n1b, "n0_after=", n0a, "n1_after=", n1a,
             "flags_refine=", rf, "flags_coarsen=", cf, "flags_nothing=", nf,
             "refined=", r, "coarsened=", c, "census_consistent=", consistent,
             "leaves=", leaves(pa.mesh))
-        p15("ADAPT_MASS", "k=", k, "t=", t, "before=", sb.mass, "after=", sa.mass, "rel_jump=", jump)
+        p15("ADAPT_MASS", "k=", k, "t=", t, "before=", sb.mass, "after=", sa.mass, "rel_jump=", jump,
+            "rel_jump_naive=", jump_naive)
         p15("ADAPT_SPREAD", "k=", k, "t=", t, "before_rel_h0=", sb.spread / H0,
             "after_rel_h0=", sa.spread / H0, "after_offset_m=", sa.offset,
             "after_max_abs_hu=", sa.hu, "after_max_abs_hv=", sa.hv)
@@ -296,7 +314,8 @@ function run_loop(inputs, params, u, model)
     p15("T_END", sol.t[end])
     p15("ADAPTS", k, "refined=", nref, "coarsened=", ncoa, "max_abs_rel_jump=", jump_max)
     print_probes("FINAL", k, sol.t[end], sf)
-    p15("MASS_REL_CHANGE", (sf.mass - m_initial) / m_initial)
+    p15("MASS_REL_CHANGE", (sf.mass - m_initial) / m_initial,
+        "naive=", (sf.mass_naive - s0.mass_naive) / s0.mass_naive)
     p15("FINAL_MESH", "nelem=", p.mesh.nelem, "census=", census(p.mesh), "leaves=", leaves(p.mesh))
     if inputs[:tend] >= SAMPLE_TIMES[end]
         analyse_speed(samples)
@@ -343,16 +362,27 @@ with_mpi() do distribute
         "max_level=", maxlevel(mesh), "leaves=", leaves(mesh), "tspan=", params.tspan)
 
     if MODE == "control"
-        m0 = probe_mass(u[1:mesh.npoin], params)
+        h = u[1:mesh.npoin]
+        m0 = probe_mass(h, params)
+        mc = mass_comp(h, params)
         mo, mo_pert = oracle_mass(H0, AMP, SIGMA, LDOM)
-        p15("CTRL_MASS", m0, "oracle=", mo, "rel=", abs(m0 - mo) / mo)
-        p15("CTRL_AREA", area(params), "exact=", LDOM^2, "rel=", abs(area(params) - LDOM^2) / LDOM^2)
+        p15("CTRL_MASS_NAIVE", m0, "oracle=", mo, "rel=", abs(m0 - mo) / mo)
+        p15("CTRL_MASS_COMP", mc, "oracle=", mo, "rel=", abs(mc - mo) / mo,
+            "rel_naive_minus_comp=", (m0 - mc) / mc)
+        p15("CTRL_MASS_COMP_PERT", mc - H0 * LDOM^2, "oracle=", mo_pert,
+            "rel=", abs(mc - H0 * LDOM^2 - mo_pert) / mo_pert)
+        an = 0.0
+        for e in 1:mesh.nelem, j in 1:mesh.ngl, i in 1:mesh.ngl
+            an += params.ω[i] * params.ω[j] * params.metrics.Je[e, i, j]
+        end
+        p15("CTRL_AREA_COMP", area(params), "exact=", LDOM^2, "rel=", abs(area(params) - LDOM^2) / LDOM^2)
+        p15("CTRL_AREA_NAIVE", an, "exact=", LDOM^2, "rel=", abs(an - LDOM^2) / LDOM^2)
         print_probes("INITIAL", 0, 0.0, state_probes(u, params))
         rf, cf, nf = case_flags(u, params, inputs)
         p15("CTRL_FLAGS_T0", "refine=", rf, "coarsen=", cf, "nothing=", nf)
         return nothing
     elseif MODE == "tl"
-        m0 = probe_mass(u[1:mesh.npoin], params)
+        m0 = mass_comp(u[1:mesh.npoin], params)
         tl = @elapsed sol = Jexpresso.time_loop!(inputs, params, u, model)
         p = sol.prob.p
         uf = sol.u[end]
