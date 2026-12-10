@@ -32,6 +32,12 @@
 #   julia --project=<Jexpresso> swe_h1_order.jl synth <template statefile> <amp> <scale> <offset_m> <tilt_m> <out statefile>
 #       h0 + scale * eta_B(amp) + offset + tilt * (x / L - 1/2) on the
 #       template's mesh and time, written as a state file of amplitude amp.
+#   julia --project=<Jexpresso> swe_h1_order.jl swapxy <in statefile> <out statefile>
+#       The state file with x and y exchanged (the control of the odd mode's
+#       mirror about y = L/2).
+#   julia --project=<Jexpresso> swe_h1_order.jl line <subject statefile> <statefile> [...]
+#       The depth on y = 20 km from each file, and the largest difference
+#       from the subject behind the subject's crest and over the window.
 #   eqs: ShallowWater or AdvDiff. case: a directory under problems/<eqs>/ of
 #   the Jexpresso clone, which supplies its own :gmsh_filename.
 #   amp: the case's amplitude (checked against the case for ShallowWater; 1.0
@@ -479,6 +485,16 @@ function run_odd(paths)
     end
     p13("ODD_ANTISYM_X", "rel=", l2norm(d, S.conn, S.w, S.Je) / nx, "max_abs=", maximum(abs, d))
 
+    # The mirror about y = L/2. A strip of refined elements at small x breaks
+    # the mirror in x and keeps this one.
+    pairs_y, unpaired_y = state_mirror_pairs(S, (x, y) -> (x, BL - y))
+    p13("ODD_MIRROR_PAIRS_Y", length(pairs_y), "unpaired=", unpaired_y)
+    dy = zeros(S.npoin)
+    for (a, b) in pairs_y
+        dy[a] = (O[a] - O[b]) / 2
+    end
+    p13("ODD_ANTISYM_Y", "rel=", l2norm(dy, S.conn, S.w, S.Je) / nx, "max_abs=", maximum(abs, dy))
+
     area = integ_state(S, ones(S.npoin))
     m = integ_state(S, err) / area
     p13("ODD_MEAN", "mean=", m, "rel_mean_part=", abs(m) * sqrt(area) / nx,
@@ -530,6 +546,96 @@ if MODE == "synth"
     run_synth(ARGS[2], parse(Float64, ARGS[3]), parse(Float64, ARGS[4]),
               parse(Float64, ARGS[5]), parse(Float64, ARGS[6]), ARGS[7])
     println("P13_END order synth")
+    exit(0)
+end
+
+# ---------------------------------------------------------------------------
+# swapxy: a state file with x and y exchanged, for the control of the mirror
+# about y = L/2 (a field antisymmetric in x becomes one antisymmetric in y).
+# ---------------------------------------------------------------------------
+function run_swapxy(inp, out)
+    S = read_state(inp)
+    open(out, "w") do io
+        write(io, Int64(MAGIC), Int64(S.eqs), Int64(S.nelem), Int64(S.ngl), Int64(S.npoin))
+        write(io, Float64(S.amp), Float64(S.q0), Float64(S.t))
+        write(io, S.y)
+        write(io, S.x)
+        write(io, S.conn)
+        write(io, S.w)
+        write(io, S.Je)
+        write(io, S.q)
+    end
+    p13("SWAPXY", inp, out, "bytes=", filesize(out))
+end
+
+if MODE == "swapxy"
+    run_swapxy(ARGS[2], ARGS[3])
+    println("P13_END order swapxy")
+    exit(0)
+end
+
+# ---------------------------------------------------------------------------
+# line: the depth on y = 20 km for x in [0, 20 km], every 10 m, from state
+# files, by each element's own polynomial on the elements whose bottom edge
+# is the line (side A of the line probe). The first file is the subject. For
+# each other file, the largest |h_subject - h_other| behind the subject's
+# crest (x from the crest to 20 km) and over the whole window.
+# ---------------------------------------------------------------------------
+const LINE_Y  = 20000.0
+const LINE_XS = collect(0.0:10.0:20000.0)
+
+function line_depth(S; tol = 1e-6)
+    v = fill(NaN, length(LINE_XS))
+    for e in 1:S.nelem
+        ips = S.conn[e, :, :]
+        ys = [S.y[ip] for ip in ips]
+        xs = [S.x[ip] for ip in ips]
+        abs(minimum(ys) - LINE_Y) <= tol || continue
+        xa, xb = extrema(xs)
+        em = element_map(S, e)
+        for (k, x) in enumerate(LINE_XS)
+            (isnan(v[k]) && xa - tol <= x <= xb + tol) || continue
+            s, r = em.toref((x, LINE_Y))
+            lx = lagrange(em.xi, s)
+            ly = lagrange(em.eta, r)
+            h = 0.0
+            for j in 1:S.ngl, i in 1:S.ngl
+                h += S.q[em.ips[i, j]] * lx[i] * ly[j]
+            end
+            v[k] = h
+        end
+    end
+    any(isnan, v) && error("line: no element above y = $LINE_Y holds some x")
+    return v
+end
+
+function run_line(paths)
+    length(paths) >= 2 || error("line: a subject and at least one other file")
+    S = read_state(paths[1])
+    hs = line_depth(S)
+    k0 = argmax(hs)
+    xc = LINE_XS[k0]
+    p13("LINE_CREST", paths[1], "x=", xc, "height=", hs[k0] - S.q0, "amp=", S.amp,
+        "t=", S.t, "nelem=", S.nelem)
+    behind = LINE_XS .>= xc
+    for p in paths[2:end]
+        T = read_state(p)
+        T.t == S.t || error("line: $p is at another time")
+        hr = line_depth(T)
+        kr = argmax(hr)
+        p13("LINE_CREST", p, "x=", LINE_XS[kr], "height=", hr[kr] - T.q0, "amp=", T.amp,
+            "t=", T.t, "nelem=", T.nelem)
+        d = abs.(hs .- hr)
+        kb = argmax(ifelse.(behind, d, -1.0))
+        p13("LINE_DIFF", paths[1], p, "max_behind=", d[kb], "x_at=", LINE_XS[kb],
+            "max_all=", maximum(d), "x_at_all=", LINE_XS[argmax(d)])
+    end
+end
+
+if MODE == "line"
+    t_l = @elapsed run_line(ARGS[2:end])
+    p13("LINE_SECONDS", t_l)
+    println("P13_END order line")
     exit(0)
 end
 
