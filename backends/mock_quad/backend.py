@@ -93,6 +93,7 @@ class MockQuadBackend:
         return BackendInfo(
             ndim=2,
             nvar=self._nvar,
+            max_level=grid.max_level,
             indicators=INDICATORS,
             reductions=REDUCTIONS,
             ic_params={

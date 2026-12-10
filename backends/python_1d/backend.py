@@ -69,6 +69,7 @@ class Python1DBackend:
         return BackendInfo(
             ndim=1,
             nvar=1,
+            max_level=int(self._solver.max_level),
             indicators=INDICATORS,
             reductions=REDUCTIONS,
             ic_params={"icase": (float(min(self._ic_cases)), float(max(self._ic_cases)))},

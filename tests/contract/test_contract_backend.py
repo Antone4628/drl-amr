@@ -43,6 +43,7 @@ def info_fields():
     return dict(
         ndim=2,
         nvar=1,
+        max_level=3,
         indicators=("ind_a", "ind_b"),
         reductions=("scalar", "per_variable"),
         ic_params={"x0": (0.0, 2.0), "width": (0.05, 0.3)},
@@ -102,6 +103,13 @@ def test_backend_info_constructs_and_is_frozen():
         info.ndim = 3
 
 
+def test_backend_info_requires_max_level():
+    fields = info_fields()
+    del fields["max_level"]
+    with pytest.raises(TypeError, match="max_level"):
+        BackendInfo(**fields)
+
+
 def test_optional_verb_names():
     assert OPTIONAL_VERBS == {"dry_run", "reinitialize_ic", "get_snapshot"}
 
@@ -120,7 +128,7 @@ def test_optional_verbs_must_be_a_frozenset():
         BackendInfo(**fields)
 
 
-@pytest.mark.parametrize("name, bad_value", [("ndim", 4), ("nvar", 0)])
+@pytest.mark.parametrize("name, bad_value", [("ndim", 4), ("nvar", 0), ("max_level", -1)])
 def test_backend_info_bad_globals_rejected(name, bad_value):
     fields = info_fields()
     fields[name] = bad_value

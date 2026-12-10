@@ -73,6 +73,7 @@ def test_describe_needs_no_reset_and_declares_what_is_built():
     info = periodic_backend(nvar=3).describe()
     assert isinstance(info, BackendInfo)
     assert (info.ndim, info.nvar) == (2, 3)
+    assert info.max_level == 2
     assert info.indicators == INDICATORS == ("ind_a", "ind_b")
     assert info.reductions == REDUCTIONS == ("scalar", "per_variable")
     assert info.optional_verbs == frozenset({"dry_run"})

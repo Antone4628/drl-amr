@@ -17,6 +17,7 @@ include("verified.jl")
 include("case.jl")
 include("loop.jl")
 include("state.jl")
+include("verbs.jl")
 
 function __init__()
     # One BLAS thread per process: at the default a worker used about four

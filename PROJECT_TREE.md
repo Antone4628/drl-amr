@@ -1,6 +1,6 @@
 # Project Tree
 
-Generated: 2026-12-09 09:46:56
+Generated: 2026-12-10 08:53:46
 Project: drl-amr
 Included: .py
 Data dirs: collapsed
@@ -29,8 +29,11 @@ drl-amr/
 │   └── round_sanity.py
 ├── backends/
 │   ├── jexpresso/
-│   │   └── JexpressoGlue/
-│   │       └── src/
+│   │   ├── JexpressoGlue/
+│   │   │   └── src/
+│   │   ├── __init__.py
+│   │   ├── backend.py
+│   │   └── session.py
 │   ├── mock_quad/
 │   │   ├── __init__.py
 │   │   ├── backend.py
@@ -132,6 +135,8 @@ drl-amr/
 │   ├── fixtures/
 │   ├── integration/
 │   │   └── test_multiround_smoke.py
+│   ├── jexpresso/
+│   │   └── test_jexpresso_backend.py
 │   ├── mock_quad/
 │   │   ├── test_mock_backend_adapt.py
 │   │   ├── test_mock_backend_interval.py
@@ -200,10 +205,12 @@ drl-amr/
 │   │   │   ├── b22_geometry.py
 │   │   │   ├── b22_neighbors.py
 │   │   │   ├── b23_family.py
-│   │   │   └── b23_geometry.py
+│   │   │   ├── b23_geometry.py
+│   │   │   └── b24_adapter.py
 │   │   ├── cases/
 │   │   │   ├── advection2d_dg_amr/
 │   │   │   ├── advection2d_dg_amr_native/
+│   │   │   ├── advection2d_dg_bridge/
 │   │   │   ├── advection2d_dg_conv/
 │   │   │   ├── advection2d_dg_gate/
 │   │   │   ├── advection2d_dg_gate_native/

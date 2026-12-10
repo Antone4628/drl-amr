@@ -73,6 +73,7 @@ def test_describe():
     info = make_backend().describe()
     assert info.ndim == 1
     assert info.nvar == 1
+    assert info.max_level == MAX_LEVEL
     assert info.indicators == (RAW, ZZ)
     assert info.reductions == ("scalar", "per_variable")
     assert dict(info.ic_params) == {"icase": (1.0, 16.0)}

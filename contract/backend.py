@@ -39,6 +39,8 @@ class BackendInfo:
     Fields:
         ndim: Spatial dimension (1, 2 or 3).
         nvar: Number of solution variables.
+        max_level: The finest refinement level an element may reach. Known
+            before the first reset, so the round count can be built from it.
         indicators: Names compute_error accepts.
         reductions: Names of the reductions from nvar to n_comp.
         ic_params: The initial condition's parameters, name -> (low, high).
@@ -48,6 +50,7 @@ class BackendInfo:
 
     ndim: int
     nvar: int
+    max_level: int
     indicators: tuple[str, ...]
     reductions: tuple[str, ...]
     ic_params: Mapping[str, tuple[float, float]]
@@ -59,6 +62,8 @@ class BackendInfo:
             raise ValueError(f"ndim: {self.ndim}, expected 1, 2 or 3")
         if self.nvar < 1:
             raise ValueError(f"nvar: {self.nvar}, expected at least 1")
+        if self.max_level < 0:
+            raise ValueError(f"max_level: {self.max_level}, expected at least 0")
         if not isinstance(self.optional_verbs, frozenset):
             raise ValueError("optional_verbs: expected a frozenset of verb names")
         unknown = self.optional_verbs - OPTIONAL_VERBS

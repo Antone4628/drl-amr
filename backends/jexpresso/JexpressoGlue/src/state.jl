@@ -302,7 +302,8 @@ where the level is below the deck's maximum.
 
 It is built by keyword, so no value can land in another field's place.
 
-Not here yet: `mesh_epoch`.
+`mesh_epoch` is the glue's count of the verbs that have given the process a
+new mesh (`verbs.jl`): 0 on a run that no verb started.
 """
 Base.@kwdef struct MeshState
     level::Vector{Int32}
@@ -318,6 +319,7 @@ Base.@kwdef struct MeshState
     ndim::Int
     nvar::Int
     max_level::Int
+    mesh_epoch::Int
     time::Float64
     interval_T::Float64
     dt_base::Float64
@@ -336,7 +338,8 @@ Read the contract's state from the mesh the run is on now and return a
 adapted one. The run is not changed. Every array in the result is made here
 and is never written again, so a result that is kept stays as it was read.
 
-Refused: a mesh that is not two-dimensional; elements that are not
+Refused: a run that a later start has replaced; a mesh that is not
+two-dimensional; elements that are not
 axis-aligned rectangles; a boundary-edge list `walled_axes` refuses; face
 lists `face_neighbors` refuses; a count of sides with two neighbors that is
 not the mesh's count of 2:1 parent faces; a count of sides with no neighbor
@@ -345,6 +348,7 @@ refuses, or whose leaves do not number the elements, or one of whose leaves
 is not at its element's level; and families `family_rows` refuses.
 """
 function mesh_state(run::RunningCase)
+    check_current(run)
     mesh = run_mesh(run)
     inputs = run_inputs(run)
     counts = mesh_counts(mesh)
@@ -399,6 +403,7 @@ function mesh_state(run::RunningCase)
         ndim=counts.nsd,
         nvar=solver_nvar(run.prob.p),
         max_level=max_level,
+        mesh_epoch=mesh_epoch(),
         time=run.time,
         interval_T=Float64(inputs[:amr_freq] * inputs[:Δt]),
         dt_base=Float64(inputs[:Δt]),

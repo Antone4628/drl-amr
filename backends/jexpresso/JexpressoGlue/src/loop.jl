@@ -86,6 +86,22 @@ end
 
 "Whether a run has begun in this process. One run per process."
 const RUN_STARTED = Ref(false)
+"The run this process is on: the last one started. A later start replaces it."
+const CURRENT_RUN = Ref{Union{Nothing,RunningCase}}(nothing)
+
+"""
+    check_current(run)
+
+Throw unless `run` is the run this process is on. A start with `again=true`
+replaces the run before it. The two share one `inputs` and one output
+directory, so the replaced run is refused wherever it could read or write
+either.
+"""
+function check_current(run::RunningCase)
+    run === CURRENT_RUN[] ||
+        error("This run was replaced by a later start in this process; JexpressoGlue works on the last run started.")
+    return nothing
+end
 
 "The inputs of a run: the loaded case's own `Dict`."
 run_inputs(run::RunningCase) = run.built.case.inputs
@@ -97,7 +113,7 @@ run_mesh(run::RunningCase) = run.prob.p.mesh
 run_summary(run::RunningCase) = state_summary(run.prob.p, run.u, run.time)
 
 """
-    start_run(built)
+    start_run(built; again=false)
 
 Take a built case to the start of its first segment, as `driver` and
 `time_loop!` do: the initial condition, the parameters, the warm-up, the
@@ -105,11 +121,13 @@ first problem, `simulation.pvd` and the initial frame
 (`problems/drivers.jl` lines 250 to 305; `TimeIntegrators.jl` lines 241 to
 315). Returns a `RunningCase` at the deck's initial time.
 
-Refused: a second run in the process; a case this process did not load; more
-than one MPI rank; and a deck `check_run_deck` refuses.
+Refused: a second run in the process, unless `again` is true; a case this
+process did not load; more than one MPI rank; and a deck `check_run_deck`
+refuses. With `again=true` the run returned replaces the one before it, which
+`advance!`, `case_flags`, `adapt!` and `mesh_state` then refuse.
 """
-function start_run(built::BuiltCase)
-    RUN_STARTED[] && error("This process has already started a run; JexpressoGlue runs one case once per process.")
+function start_run(built::BuiltCase; again::Bool=false)
+    RUN_STARTED[] && !again && error("This process has already started a run; JexpressoGlue runs one case once per process.")
     built.case === LOADED[] || error("start_run takes the built case of the case this process loaded.")
     assert_one_rank()
     inputs = built.case.inputs
@@ -139,6 +157,7 @@ function start_run(built::BuiltCase)
         solver_write_frame(params, u, inputs[:tinit], number, inputs)
         lists && solver_pvd_entry!(pvd_path, inputs[:tinit], number)
     end
+    CURRENT_RUN[] = run
     return run
 end
 
@@ -158,6 +177,7 @@ Refused: a run that is finished, and a problem that does not start at the
 run's time, which is a second `advance!` with no `adapt!` between.
 """
 function advance!(run::RunningCase)
+    check_current(run)
     finished(run) && error("The run has reached the deck's end time, $(run.time).")
     run.prob.tspan[1] == run.time ||
         error("The next segment starts at $(run.prob.tspan[1]) and the run is at $(run.time); adapt! before advancing again.")
@@ -182,6 +202,7 @@ as a fresh `Vector{Cint}`, checked. The run is not changed, apart from the
 solution being copied into the parameters' `uaux`, which the hook reads.
 """
 function case_flags(run::RunningCase)
+    check_current(run)
     params = run.prob.p
     solver_u2uaux!(params, run.u)
     flags = zeros(Cint, Int(params.mesh.nelem))
@@ -204,6 +225,7 @@ is copied into `uaux` here too, so the call does not depend on `case_flags`
 having run.
 """
 function adapt!(run::RunningCase, flags)
+    check_current(run)
     assert_one_rank()
     inputs = run_inputs(run)
     params = run.prob.p

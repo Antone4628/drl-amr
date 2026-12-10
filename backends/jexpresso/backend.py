@@ -1,0 +1,192 @@
+"""The v2 SolverBackend over Jexpresso, through the JexpressoGlue package.
+
+JexpressoBackend speaks the nine verbs of contract.backend.SolverBackend
+(SOLVER_CONTRACT_V2 section 6) on one Jexpresso case held in this process
+through juliacall. Three verbs are built (bridge roadmap B2.4): describe,
+get_state and a reset onto the base mesh. The other six raise
+NotImplementedError until their phases build them.
+
+The backend never imports juliacall. An entry script starts Julia and fetches
+the glue's functions (backends/jexpresso/session.py) and hands them in, so a
+test can hand in plain Python functions instead.
+
+One backend per process: the glue loads one case per process, and the
+constructor loads it. Every state array is a read-only view of an array the
+glue made for that call and never writes again.
+"""
+from __future__ import annotations
+
+import threading
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+
+import numpy as np
+
+from contract.backend import BackendInfo
+from contract.reports import AdaptReport, IntervalReport, PathSnapshot
+from contract.state import SolverState
+
+# The glue's MeshState fields that are arrays, by SolverState's names.
+ARRAYS = (
+    "level",
+    "neighbors",
+    "neighbor_wrap",
+    "family",
+    "can_refine",
+    "can_coarsen",
+    "centroid",
+    "h",
+    "attributes",
+    "domain_lo",
+    "domain_hi",
+    "periodic",
+)
+
+
+def to_contract(state) -> SolverState:
+    """The contract's SolverState from the glue's MeshState.
+
+    Every array is the glue's own, held as a view and frozen by SolverState.
+    Nothing is computed here: the glue's field names are the contract's.
+    """
+    views = {name: np.asarray(getattr(state, name)) for name in ARRAYS}
+    return SolverState(
+        n_active=int(state.n_active),
+        ndim=int(state.ndim),
+        nvar=int(state.nvar),
+        max_level=int(state.max_level),
+        mesh_epoch=int(state.mesh_epoch),
+        time=float(state.time),
+        interval_T=float(state.interval_T),
+        dt_base=float(state.dt_base),
+        amr_freq=int(state.amr_freq),
+        dt_stable=float(state.dt_stable),
+        **views,
+    )
+
+
+class JexpressoBackend:
+    """SolverBackend over one Jexpresso case, loaded by the glue.
+
+    The constructor loads the case, builds its mesh and starts it once, and
+    reads nvar and max_level from that start, so describe() needs no reset.
+    That first start is not an episode: get_state raises until reset.
+
+    Args:
+        glue: The glue's functions by name, as session.glue_handles()
+            returns them.
+        case_dir: The case directory.
+        equations: The name run_case takes first, such as "AdvDiff".
+        expected_tree: Git's tree hash of the case directory.
+        expected_mesh_blob: Git's blob hash of the deck's mesh file.
+
+    Raises:
+        RuntimeError: If called off the main thread, or from a working
+            directory with no meshes in it.
+    """
+
+    def __init__(
+        self,
+        glue: Mapping,
+        case_dir: str | Path,
+        *,
+        equations: str,
+        expected_tree: str,
+        expected_mesh_blob: str,
+    ) -> None:
+        if threading.current_thread() is not threading.main_thread():
+            raise RuntimeError("JexpressoBackend: Julia is called from the main thread only")
+        if not Path("meshes").is_dir():
+            raise RuntimeError(f"JexpressoBackend: no meshes directory in {Path.cwd()}")
+        self._glue = dict(glue)
+        self._case = self._glue["load_case"](
+            str(case_dir),
+            equations=equations,
+            expected_tree=expected_tree,
+            expected_mesh_blob=expected_mesh_blob,
+        )
+        built = self._glue["build_mesh"](self._case)
+        self._run = self._glue["start_run"](built)
+        first = self._glue["mesh_state"](self._run)
+        self._info = BackendInfo(
+            ndim=int(first.ndim),
+            nvar=int(first.nvar),
+            max_level=int(first.max_level),
+            indicators=(),
+            reductions=(),
+            ic_params={},
+            optional_verbs=frozenset(),
+        )
+        self._episode = False
+
+    # --- What this backend is ----------------------------------------------
+
+    def describe(self) -> BackendInfo:
+        """Return what this backend is and offers. No side effects."""
+        return self._info
+
+    # --- The episode and the state -----------------------------------------
+
+    def reset(self, ic: Mapping[str, float], amr_freq: int, initial_level: int = 1) -> SolverState:
+        """Begin an episode on the base mesh and return its first state.
+
+        The mesh is built again and the case started again in this process;
+        mesh_epoch rises by one. Everything is checked before anything
+        changes.
+
+        Args:
+            ic: Empty: this backend publishes no IC parameter yet.
+            amr_freq: Base steps per remesh interval, at least 1.
+            initial_level: 0. Another level is built at bridge roadmap B7.2.
+
+        Raises:
+            ValueError: If ic is not empty or amr_freq is below 1.
+            NotImplementedError: If initial_level is not 0.
+        """
+        if len(ic) != 0:
+            raise ValueError(f"ic: unknown names {sorted(ic)}, this backend publishes no parameter")
+        if not amr_freq >= 1:
+            raise ValueError(f"amr_freq: {amr_freq}, expected at least 1")
+        if initial_level != 0:
+            raise NotImplementedError(f"reset: initial_level {initial_level}; only 0 is built (bridge roadmap B7.2)")
+        self._run = self._glue["reset_run"](self._case, amr_freq=int(amr_freq))
+        self._episode = True
+        return self.get_state()
+
+    def get_state(self) -> SolverState:
+        """Return the current state. No side effects.
+
+        Each call reads the mesh again, so two calls return equal arrays
+        that are not the same objects.
+        """
+        if not self._episode:
+            raise RuntimeError("no episode: call reset first")
+        return to_contract(self._glue["mesh_state"](self._run))
+
+    # --- Verbs not built yet -------------------------------------------------
+
+    def compute_error(self, indicators: Sequence[str], reduction: str) -> dict[str, np.ndarray]:
+        """Not built: bridge roadmap B5."""
+        raise NotImplementedError("compute_error: built at bridge roadmap B5")
+
+    def dry_run(self, marks: np.ndarray) -> tuple[int, np.ndarray]:
+        """Not built: bridge roadmap B4."""
+        raise NotImplementedError("dry_run: built at bridge roadmap B4")
+
+    def apply_marks(self, marks: np.ndarray) -> tuple[SolverState, AdaptReport]:
+        """Not built: bridge roadmap B3."""
+        raise NotImplementedError("apply_marks: built at bridge roadmap B3")
+
+    def step_interval(
+        self, accumulate: Sequence[str], reduction: str, cadence: int, aux: Sequence[str] = ()
+    ) -> IntervalReport:
+        """Not built: bridge roadmap B6."""
+        raise NotImplementedError("step_interval: built at bridge roadmap B6")
+
+    def get_snapshot(self, write: bool = False) -> PathSnapshot:
+        """Not built: bridge roadmap B8."""
+        raise NotImplementedError("get_snapshot: built at bridge roadmap B8")
+
+    def reinitialize_ic(self) -> None:
+        """Not offered: training does not call it."""
+        raise NotImplementedError("reinitialize_ic: not offered by the Jexpresso backend")
