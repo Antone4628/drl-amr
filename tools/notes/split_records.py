@@ -16,10 +16,18 @@ INDEX.md
     phase its date falls in (journal/chronicles/<PHASE>_CHRONICLE.md),
     oldest first.
 DECISION_LOG.md
-  * Entries D-001 .. D-(SPLIT-1) move verbatim to a volume file; the current
-    log keeps the header, the register and D-SPLIT onward.
+  * Entries D-FIRST .. D-(SPLIT-1) move verbatim to a volume file; the current
+    log keeps the header, the register and D-SPLIT onward. D-FIRST is the
+    current log's first entry: D-001 at the first split (2026-11-02), and the
+    current epoch's first decision at every rollover after it (D-096).
+  * A rollover may cut one past the last entry (e.g. --split-at 114 on a log
+    ending at D-113): every entry moves and the current log keeps none.
+  * The volume pointer line above the first entry is replaced by one that
+    lists every volume in decisions/volumes/ plus the new ones; the old line
+    is printed verbatim as discarded text.
   * Pending-table rows whose topic begins "**CLOSED" move verbatim to a
-    "## Closed pending items" section at the foot.
+    "## Closed pending items" section at the foot, appended to that section's
+    table when it already exists.
 
 The one invariant: conservation. Every character of a source file lands in
 exactly one of: a kept fragment of the proposed file, a moved body, or a
@@ -42,6 +50,7 @@ Usage
 -----
     python3 tools/notes/split_records.py --notes ~/projects/drl-amr-notes
     python3 tools/notes/split_records.py --notes ~/projects/drl-amr-notes --only index --write
+    python3 tools/notes/split_records.py --notes ~/projects/drl-amr-notes --only log --split-at 114
 """
 from __future__ import annotations
 
@@ -386,38 +395,65 @@ def process_index(src: str, window_n: int, today: str) -> tuple[Accounting, dict
 DEC_HDR_RE = re.compile(r"(?m)^### D-(\d{3}):")
 REG_ROW_RE = re.compile(r"(?m)^\| D-\d{3} \|")
 PENDING_ROW_RE = re.compile(r"(?m)^\| (P-\d{3}) \| (.*?) \|.*$")
+SECTION_RE = re.compile(r"(?m)^## ")
+POINTER_RE = re.compile(r"(?m)^\*Earlier entries are in frozen volumes[^\n]*\n\n")
+CLOSED_HDR = "\n## Closed pending items"
+VOL_NAME_RE = re.compile(r"^DECISION_LOG_D(\d{3})-D(\d{3})\.md$")
 
 
-def process_log(src: str, split_at: list[int], today: str) -> tuple[Accounting, dict[str, str], list[str]]:
+def process_log(src: str, split_at: list[int], today: str,
+                existing: list[tuple[int, int, str]] | None = None) -> tuple[Accounting, dict[str, str], list[str]]:
     """`split_at` lists the first decision of each successive file: [58] makes one
-    volume D-001..D-057 and keeps D-058 onward; [58, 73] makes two volumes."""
+    volume D-001..D-057 and keeps D-058 onward; [58, 73] makes two volumes.
+    `existing` lists the volumes already in decisions/volumes/ as (first, last,
+    relpath); at a rollover the log's first entry follows the last of them."""
     acc = Accounting("DECISION_LOG.md", len(src))
     notes: list[str] = []
+    existing = sorted(existing or [])
 
     heads = list(DEC_HDR_RE.finditer(src))
     nums = [int(m.group(1)) for m in heads]
-    if nums != list(range(1, len(nums) + 1)):
-        raise SplitError(f"LOG: decision headers are not D-001..D-{len(nums):03d} in order: {nums[:5]}...")
+    if not nums:
+        raise SplitError("LOG: no decision headers found")
+    first_num, last_num = nums[0], nums[-1]
+    if nums != list(range(first_num, first_num + len(nums))):
+        raise SplitError(f"LOG: decision headers are not consecutive from D-{first_num:03d}: {nums[:5]}...")
+    expected_first = existing[-1][1] + 1 if existing else 1
+    if first_num != expected_first:
+        raise SplitError(f"LOG: the first entry is D-{first_num:03d}; the volumes in decisions/volumes/ "
+                         f"end at D-{expected_first - 1:03d}, so it should be D-{expected_first:03d}")
     n_dec = len(nums)
     n_reg = len(REG_ROW_RE.findall(src))
-    if split_at != sorted(split_at) or len(set(split_at)) != len(split_at) or split_at[0] < 2:
-        raise SplitError(f"LOG: --split-at must be increasing decision numbers ≥ 2: {split_at}")
+    if (split_at != sorted(split_at) or len(set(split_at)) != len(split_at)
+            or split_at[0] <= first_num or split_at[-1] > last_num + 1):
+        raise SplitError(f"LOG: --split-at must be increasing decision numbers from D-{first_num + 1:03d} "
+                         f"to D-{last_num + 1:03d}: {split_at}")
 
     pos = {int(m.group(1)): m.start() for m in heads}
-    for s in split_at:
-        if s not in pos:
-            raise SplitError(f"LOG: split decision D-{s:03d} not found")
+    # One past the last entry: where the entries end, at the next "## " section or the end of the file.
+    end_m = SECTION_RE.search(src, pos[last_num])
+    pos[last_num + 1] = end_m.start() if end_m else len(src)
     first = heads[0].start()
-    bounds = [1] + split_at                       # first decision of each file
+    bounds = [first_num] + split_at               # first decision of each file
     volumes: list[tuple[int, int, str]] = []      # (first, last, body)
     for a, b in zip(bounds, bounds[1:]):
         volumes.append((a, b - 1, src[pos[a]:pos[b]]))
     split_i = pos[split_at[-1]]
     keep_from = split_at[-1]
 
+    # the closed-items section, when one exists, is the foot of the file and is kept whole
+    c_i = src.find(CLOSED_HDR, split_i)
+    if c_i >= 0:
+        if SECTION_RE.search(src, c_i + len(CLOSED_HDR)):
+            raise SplitError("LOG: a '## ' section follows '## Closed pending items'; it must be the last")
+        closed_foot = src[c_i:]
+    else:
+        c_i = len(src)
+        closed_foot = ""
+
     # pending rows
     closed_rows: list[str] = []
-    kept_after = src[split_i:]
+    kept_after = src[split_i:c_i]
     lines = kept_after.split("\n")
     kept_lines: list[str] = []
     header_row = None
@@ -441,44 +477,77 @@ def process_log(src: str, split_at: list[int], today: str) -> tuple[Accounting, 
         kept_lines.append(ln)
     kept_after_rows = "\n".join(kept_lines)
 
-    # accounting: kept = header..D-001 + (D-keep..end minus the moved rows); moved = volumes + rows
+    # accounting: kept = header..first entry (less any old pointer line) + (D-keep..end minus the
+    # moved rows) + the closed-items foot; moved = volumes + rows; discarded = the old pointer line
     frag_head = src[:first]
-    acc.kept += [frag_head, kept_after_rows]
+    old_ptr = None
+    for m in POINTER_RE.finditer(frag_head):
+        if old_ptr is not None:
+            raise SplitError("LOG: more than one volume pointer line above the first entry")
+        old_ptr = m
+    if old_ptr is not None:
+        head_a, head_b = frag_head[:old_ptr.start()], frag_head[old_ptr.end():]
+        acc.discarded.append(old_ptr.group(0))
+    else:
+        head_a, head_b = frag_head, ""
+    acc.kept += [head_a, head_b, kept_after_rows, closed_foot]
     acc.moved += [v[2] for v in volumes] + closed_rows
 
     outputs: dict[str, str] = {}
     vol_names = []
-    for k, (a, b, body) in enumerate(volumes, start=1):
+    for k, (a, b, body) in enumerate(volumes, start=len(existing) + 1):
         name = f"decisions/volumes/DECISION_LOG_D{a:03d}-D{b:03d}.md"
         vol_names.append((a, b, name))
+        how = ("system hygiene roadmap, Phase 4" if not existing
+               else "a rollover under the rule in that file's header, D-096")
         vol_hdr = (
             f"# Decision Log — Volume {k}: D-{a:03d} … D-{b:03d}\n\n"
             f"**Frozen (Tier B).** Entries moved verbatim from `decisions/DECISION_LOG.md` on {today} "
-            f"(system hygiene roadmap, Phase 4). The register for every decision, and entries D-{keep_from:03d} onward, "
+            f"({how}). The register for every decision, and entries D-{keep_from:03d} onward, "
             f"stay in `DECISION_LOG.md`. IDs are global and never renumbered.\n\n---\n\n"
         )
         outputs[name] = vol_hdr + body
 
-    vol_list = "; ".join(f"D-{a:03d} … D-{b:03d} in `{n}`" for a, b, n in vol_names)
-    pointer = (
-        f"*Earlier entries are in frozen volumes (moved {today}): {vol_list}. This file holds D-{keep_from:03d} onward. "
-        f"Rollover: a new volume at a phase close or when this file passes 100,000 characters.*\n\n"
-    )
-    closed_section = ""
-    if closed_rows:
-        closed_section = (
-            "\n\n## Closed pending items\n\n"
-            "*Rows relocated verbatim from the Pending Decisions table; kept for their history.*\n\n"
-            + (header_row or "| ID | Topic | Blocking | Target Resolution |") + "\n"
-            + (sep_row or "|----|-------|----------|-------------------|") + "\n"
-            + "".join(closed_rows)
+    if not existing:
+        vol_list = "; ".join(f"D-{a:03d} … D-{b:03d} in `{n}`" for a, b, n in vol_names)
+        pointer = (
+            f"*Earlier entries are in frozen volumes (moved {today}): {vol_list}. This file holds D-{keep_from:03d} onward. "
+            f"Rollover: a new volume at a phase close or when this file passes 100,000 characters.*\n\n"
         )
-    proposed = frag_head + pointer + kept_after_rows.rstrip("\n") + closed_section + "\n"
-    # The rstrip/added newline above changes whitespace at the very end; account for it exactly:
-    # kept_after_rows is counted in full in acc.kept, so the proposal's trailing whitespace is generated text.
+    else:
+        old_list = "; ".join(f"D-{a:03d} … D-{b:03d} in `{n}`" for a, b, n in existing)
+        new_list = "; ".join(f"D-{a:03d} … D-{b:03d} in `{n}`" for a, b, n in vol_names)
+        pointer = (
+            f"*Earlier entries are in frozen volumes: {old_list}; and, moved {today}, {new_list}. "
+            f"This file holds D-{keep_from:03d} onward; the rollover rule is in the header.*\n\n"
+        )
+    if closed_foot:
+        # rows found closed this time join the existing section's table, at its end
+        foot = closed_foot.rstrip("\n") + "\n" + "".join(closed_rows) if closed_rows else closed_foot
+        proposed = head_a + pointer + head_b + kept_after_rows + foot
+    else:
+        closed_section = ""
+        if closed_rows:
+            closed_section = (
+                "\n\n## Closed pending items\n\n"
+                "*Rows relocated verbatim from the Pending Decisions table; kept for their history.*\n\n"
+                + (header_row or "| ID | Topic | Blocking | Target Resolution |") + "\n"
+                + (sep_row or "|----|-------|----------|-------------------|") + "\n"
+                + "".join(closed_rows)
+            )
+        proposed = head_a + pointer + head_b + kept_after_rows.rstrip("\n") + closed_section + "\n"
+        # The rstrip/added newline above changes whitespace at the very end; account for it exactly:
+        # kept_after_rows is counted in full in acc.kept, so the proposal's trailing whitespace is generated text.
 
     outputs["DECISION_LOG.proposed.md"] = proposed
-    notes.append(f"decision entries: {n_dec}; register rows: {n_reg}; current log keeps D-{keep_from:03d}..D-{n_dec:03d}")
+    if old_ptr is not None:
+        notes.append(f"pointer line replaced (old line printed below as discarded): {old_ptr.group(0)!r}")
+    notes.append(f"existing volumes: {len(existing)}"
+                 + (f" (D-{existing[0][0]:03d}..D-{existing[-1][1]:03d})" if existing else ""))
+    kept_range = (f"D-{keep_from:03d}..D-{last_num:03d}" if keep_from <= last_num
+                  else f"no entries (the next is D-{keep_from:03d})")
+    notes.append(f"decision entries: {n_dec} (D-{first_num:03d}..D-{last_num:03d}); register rows: {n_reg}; "
+                 f"current log keeps {kept_range}")
     for a, b, n in vol_names:
         notes.append(f"  volume D-{a:03d}..D-{b:03d} ({b - a + 1} entries): {len(outputs[n]):,} characters")
     notes.append(f"pending rows relocated as closed: {len(closed_rows)} → "
@@ -575,7 +644,14 @@ def main(argv: list[str] | None = None) -> int:
             outputs.update(outs)
         if args.only in ("log", "both"):
             src = read(notes_root / "decisions" / "DECISION_LOG.md")
-            acc, outs, notes = process_log(src, [int(x) for x in args.split_at.split(",")], args.today)
+            existing = []
+            vol_dir = notes_root / "decisions" / "volumes"
+            if vol_dir.is_dir():
+                for p in sorted(vol_dir.iterdir()):
+                    vm = VOL_NAME_RE.match(p.name)
+                    if vm:
+                        existing.append((int(vm.group(1)), int(vm.group(2)), f"decisions/volumes/{p.name}"))
+            acc, outs, notes = process_log(src, [int(x) for x in args.split_at.split(",")], args.today, existing)
             reports.append(report_log(acc, notes))
             if not acc.ok():
                 blocking.append("LOG conservation failed")
