@@ -13,8 +13,8 @@ plain-Julia process's. This script judges the signals that live here:
        the next epoch, for marks of dtype int64, read-only int8, int32,
        strided int8 and a list, and get_state then returns equal arrays
   P5   a wrong shape, a float dtype, a bool dtype and a value outside the
-       vocabulary each raise ValueError and move nothing, and the public
-       apply_marks raises NotImplementedError
+       vocabulary each raise ValueError and move nothing (the public apply_marks 
+       is built from bridge roadmap B3.2, and b32_adapter.py judges it)
   V4   topology_violations returns nothing on every state, level 3 among them
   H3   the harness's cells places every centroid on its level's grid, and
        locate finds the marked element by its address
@@ -191,8 +191,6 @@ def main():
         for name, bad in refusals.items():
             check("P5", raised(lambda bad=bad: backend._adapt(bad)) == "ValueError", name,
                   raised(lambda bad=bad: backend._adapt(bad)))
-        check("P5", raised(lambda: backend.apply_marks(np.zeros(n, dtype=np.int8))) == "NotImplementedError",
-              "the_public_apply_marks_is_not_built")
         check("P5", int(epoch_now()) == 1 and backend.get_state().mesh_epoch == 1,
               "the_refusals_did_not_move_the_epoch", int(epoch_now()))
         check("P5", all(np.array_equal(getattr(backend.get_state(), a), getattr(state, a)) for a in ARRAYS),

@@ -63,7 +63,7 @@ def base_mesh(epoch: int, amr_freq: int) -> types.SimpleNamespace:
 
 
 class FakeGlue:
-    """The glue's six functions, counting the epoch as verbs.jl does."""
+    """The glue's seven functions, counting the epoch as verbs.jl does."""
 
     def __init__(self, deck_freq: int = 20) -> None:
         self.calls: list[tuple] = []
@@ -101,6 +101,19 @@ class FakeGlue:
         self.calls.append(("apply_marks", run))
         self.epoch += 1
         return run
+
+    def adapt_report(self, before, after):
+        self.calls.append(("adapt_report", before.mesh_epoch, after.mesh_epoch))
+        n = NX * NY
+        rows = np.full((n, 4), -1, dtype=np.int32)
+        rows[:, 0] = np.arange(n)
+        return types.SimpleNamespace(
+            realized=np.zeros(n, dtype=np.int8),
+            new_to_old=rows,
+            new_kind=np.zeros(n, dtype=np.int8),
+            epoch_old=before.mesh_epoch,
+            epoch_new=after.mesh_epoch,
+        )
 
     def handles(self) -> dict:
         return {name: getattr(self, name) for name in session.GLUE_NAMES}
@@ -203,12 +216,11 @@ def test_get_state_before_reset_raises(backend):
     [
         lambda b: b.compute_error(["ind"], "scalar"),
         lambda b: b.dry_run(np.zeros(12, dtype=np.int8)),
-        lambda b: b.apply_marks(np.zeros(12, dtype=np.int8)),
         lambda b: b.step_interval(["ind"], "scalar", 1),
         lambda b: b.get_snapshot(),
         lambda b: b.reinitialize_ic(),
     ],
-    ids=["compute_error", "dry_run", "apply_marks", "step_interval", "get_snapshot", "reinitialize_ic"],
+    ids=["compute_error", "dry_run", "step_interval", "get_snapshot", "reinitialize_ic"],
 )
 def test_verbs_not_built_raise(backend, call):
     backend.reset({}, amr_freq=1, initial_level=0)
@@ -311,8 +323,10 @@ def test_arrays_names_every_array_field_of_the_state():
 
 # --- session: the refusals that need no Julia ---------------------------------------
 
-def test_glue_names_are_the_six_the_backend_calls():
-    assert session.GLUE_NAMES == ("load_case", "build_mesh", "start_run", "reset_run", "mesh_state", "apply_marks")
+def test_glue_names_are_the_seven_the_backend_calls():
+    assert session.GLUE_NAMES == (
+        "load_case", "build_mesh", "start_run", "reset_run", "mesh_state", "apply_marks", "adapt_report",
+    )
 
 
 def test_start_julia_refuses_a_missing_variable(monkeypatch):

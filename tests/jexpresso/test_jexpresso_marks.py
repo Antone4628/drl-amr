@@ -61,7 +61,7 @@ def strip_mesh(epoch: int) -> types.SimpleNamespace:
 
 
 class MarksGlue:
-    """The glue's six functions: the epoch rises at a reset and at apply_marks."""
+    """The glue's seven functions: the epoch rises at a reset and at apply_marks."""
 
     def __init__(self) -> None:
         self.calls: list[str] = []
@@ -96,6 +96,18 @@ class MarksGlue:
         self.received.append(marks)
         self.epoch += 1
         return run
+
+    def adapt_report(self, before, after):
+        self.calls.append("adapt_report")
+        rows = np.full((N, 4), -1, dtype=np.int32)
+        rows[:, 0] = np.arange(N)
+        return types.SimpleNamespace(
+            realized=np.zeros(N, dtype=np.int8),
+            new_to_old=rows,
+            new_kind=np.zeros(N, dtype=np.int8),
+            epoch_old=before.mesh_epoch,
+            epoch_new=after.mesh_epoch,
+        )
 
     def handles(self) -> dict:
         return {name: getattr(self, name) for name in session.GLUE_NAMES}
@@ -189,7 +201,7 @@ def test_adapt_reads_the_count_applies_and_reads_the_state(glue, backend):
     first = backend.reset({}, amr_freq=20, initial_level=0)
     glue.calls.clear()
     state = backend._adapt(some_marks())
-    assert glue.calls == ["mesh_state", "apply_marks", "mesh_state"]
+    assert glue.calls == ["mesh_state", "apply_marks", "mesh_state", "adapt_report"]
     assert isinstance(state, SolverState)
     assert state.mesh_epoch == first.mesh_epoch + 1
     assert state.time == first.time
@@ -233,10 +245,3 @@ def test_a_refused_adapt_changes_nothing(glue, backend, marks):
         backend._adapt(marks)
     assert "apply_marks" not in glue.calls and glue.received == []
     assert backend.get_state().mesh_epoch == first.mesh_epoch
-
-
-def test_the_public_verb_still_raises_and_names_its_item(glue, backend):
-    backend.reset({}, amr_freq=20, initial_level=0)
-    with pytest.raises(NotImplementedError, match=r"B3\.2"):
-        backend.apply_marks(some_marks())
-    assert glue.received == []

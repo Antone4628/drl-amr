@@ -2,12 +2,10 @@
 
 JexpressoBackend speaks the nine verbs of contract.backend.SolverBackend
 (SOLVER_CONTRACT_V2 section 6) on one Jexpresso case held in this process
-through juliacall. Three verbs are built (bridge roadmap B2.4): describe,
-get_state and a reset onto the base mesh. Of apply_marks the mesh half is
-built (B3.1), as the private _adapt: the marks applied and the new state
-returned. The public verb waits for its report (B3.2). The other five raise
-NotImplementedError until their phases build them.
-
+through juliacall. Four verbs are built: describe, get_state and a reset onto
+the base mesh (bridge roadmap B2.4), and apply_marks, which applies one round
+of marks (B3.1) and returns the new state with its AdaptReport (B3.2). The
+other five raise NotImplementedError until their phases build them.
 The backend never imports juliacall. An entry script starts Julia and fetches
 the glue's functions (backends/jexpresso/session.py) and hands them in, so a
 test can hand in plain Python functions instead.
@@ -66,6 +64,20 @@ def to_contract(state) -> SolverState:
         dt_stable=float(state.dt_stable),
         **views,
     )
+
+
+# The glue's AdaptRecord fields that are arrays, by AdaptReport's names.
+REPORT_ARRAYS = ("realized", "new_to_old", "new_kind")
+
+
+def to_report(record) -> AdaptReport:
+    """The contract's AdaptReport from the glue's AdaptRecord.
+
+    Every array is the glue's own, held as a view and frozen by AdaptReport.
+    Nothing is computed here: the glue's field names are the contract's.
+    """
+    views = {name: np.asarray(getattr(record, name)) for name in REPORT_ARRAYS}
+    return AdaptReport(epoch_old=int(record.epoch_old), epoch_new=int(record.epoch_new), **views)
 
 
 def check_marks(marks, n_active: int) -> np.ndarray:
@@ -189,14 +201,16 @@ class JexpressoBackend:
 
     # --- The adapt -----------------------------------------------------------
 
-    def _adapt(self, marks: np.ndarray) -> SolverState:
-        """Apply one round of marks and return the new state.
+    def apply_marks(self, marks: np.ndarray) -> tuple[SolverState, AdaptReport]:
+        """Apply one round of marks and return the new state and the report.
 
-        The mesh half of apply_marks, without its report. The glue converts
-        the marks, clears the ineligible ones (a REFINE at max_level, a
-        COARSEN where can_coarsen is false) and realizes the rest.
-        mesh_epoch rises by one, for a round of all HOLD too; time does not
-        advance.
+        The glue converts the marks, clears the ineligible ones (a REFINE at
+        max_level, a COARSEN where can_coarsen is false) and realizes the
+        rest. mesh_epoch rises by one, for a round of all HOLD too; time does
+        not advance. The report is made in the glue from the state read
+        before the adapt and the state read after it: realized is defined by
+        levels, so a mark that was cleared reads as one that was not
+        realized.
 
         Raises:
             RuntimeError: If no episode has begun.
@@ -205,9 +219,20 @@ class JexpressoBackend:
         """
         if not self._episode:
             raise RuntimeError("no episode: call reset first")
-        n_active = int(self._glue["mesh_state"](self._run).n_active)
-        self._glue["apply_marks"](self._run, check_marks(marks, n_active))
-        return self.get_state()
+        before = self._glue["mesh_state"](self._run)
+        checked = check_marks(marks, int(before.n_active))
+        self._glue["apply_marks"](self._run, checked)
+        after = self._glue["mesh_state"](self._run)
+        record = self._glue["adapt_report"](before, after)
+        return to_contract(after), to_report(record)
+
+    def _adapt(self, marks: np.ndarray) -> SolverState:
+        """Apply one round of marks and return the new state alone.
+
+        The first of the two things apply_marks returns. Kept for the probes
+        of bridge roadmap B3.1, which were written before the report existed.
+        """
+        return self.apply_marks(marks)[0]
 
     # --- Verbs not built yet -------------------------------------------------
 
@@ -218,10 +243,6 @@ class JexpressoBackend:
     def dry_run(self, marks: np.ndarray) -> tuple[int, np.ndarray]:
         """Not built: bridge roadmap B4."""
         raise NotImplementedError("dry_run: built at bridge roadmap B4")
-
-    def apply_marks(self, marks: np.ndarray) -> tuple[SolverState, AdaptReport]:
-        """Not built: the report is bridge roadmap B3.2. B3.1 built _adapt."""
-        raise NotImplementedError("apply_marks: the report is built at bridge roadmap B3.2")
 
     def step_interval(
         self, accumulate: Sequence[str], reduction: str, cadence: int, aux: Sequence[str] = ()

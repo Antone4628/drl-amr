@@ -12,7 +12,7 @@ with the plain-Julia process's. This script judges the signals that live here:
   P1   the backend is a SolverBackend, and describe() before any reset is
        ndim 2, nvar 1, max_level 3 and nothing else offered
   P2   get_state before the first reset raises RuntimeError, and each of the
-       six verbs not built raises NotImplementedError
+       five verbs not built raises NotImplementedError
   P3   reset refuses a non-empty ic and an amr_freq of 0 with ValueError and
        an initial_level of 1 with NotImplementedError, and none of the three
        moves mesh_epoch
@@ -52,7 +52,7 @@ MESHES = {
     "channel": ("gate2d_4x4_channel_native.msh", "dc462d1d17d2d52794c500a407bdec8823d45c0f", (True, False)),
 }
 RECORDED = ("OPENBLAS_NUM_THREADS", "PYTHON_JULIACALL_HANDLE_SIGNALS", "JEXPRESSO_GLUE_UNVERIFIED", "BRIDGE_MESH")
-NOT_BUILT = ("compute_error", "dry_run", "apply_marks", "step_interval", "get_snapshot", "reinitialize_ic")
+NOT_BUILT = ("compute_error", "dry_run", "step_interval", "get_snapshot", "reinitialize_ic")
 
 
 def line(*parts):
