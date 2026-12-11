@@ -3,7 +3,9 @@
 JexpressoBackend speaks the nine verbs of contract.backend.SolverBackend
 (SOLVER_CONTRACT_V2 section 6) on one Jexpresso case held in this process
 through juliacall. Three verbs are built (bridge roadmap B2.4): describe,
-get_state and a reset onto the base mesh. The other six raise
+get_state and a reset onto the base mesh. Of apply_marks the mesh half is
+built (B3.1), as the private _adapt: the marks applied and the new state
+returned. The public verb waits for its report (B3.2). The other five raise
 NotImplementedError until their phases build them.
 
 The backend never imports juliacall. An entry script starts Julia and fetches
@@ -24,6 +26,7 @@ import numpy as np
 
 from contract.backend import BackendInfo
 from contract.reports import AdaptReport, IntervalReport, PathSnapshot
+from contract.solver_contract import COARSEN, HOLD, REFINE
 from contract.state import SolverState
 
 # The glue's MeshState fields that are arrays, by SolverState's names.
@@ -63,6 +66,27 @@ def to_contract(state) -> SolverState:
         dt_stable=float(state.dt_stable),
         **views,
     )
+
+
+def check_marks(marks, n_active: int) -> np.ndarray:
+    """Return one round of marks as an int8 array, or raise naming what is wrong.
+
+    The mock's rule (backends/mock_quad/realize.py), so a caller meets the
+    same error on both backends: one mark per element, an integer dtype,
+    every value COARSEN, HOLD or REFINE.
+
+    Raises:
+        ValueError: If marks has the wrong shape, a non-integer dtype (bool
+            is not one) or a value outside the vocabulary.
+    """
+    marks = np.asarray(marks)
+    if marks.shape != (n_active,):
+        raise ValueError(f"marks: shape {marks.shape}, expected ({n_active},)")
+    if not np.issubdtype(marks.dtype, np.integer):
+        raise ValueError(f"marks: dtype {marks.dtype}, expected an integer dtype")
+    if not np.isin(marks, (COARSEN, HOLD, REFINE)).all():
+        raise ValueError("marks: values must be COARSEN, HOLD or REFINE")
+    return np.ascontiguousarray(marks, dtype=np.int8)
 
 
 class JexpressoBackend:
@@ -163,6 +187,28 @@ class JexpressoBackend:
             raise RuntimeError("no episode: call reset first")
         return to_contract(self._glue["mesh_state"](self._run))
 
+    # --- The adapt -----------------------------------------------------------
+
+    def _adapt(self, marks: np.ndarray) -> SolverState:
+        """Apply one round of marks and return the new state.
+
+        The mesh half of apply_marks, without its report. The glue converts
+        the marks, clears the ineligible ones (a REFINE at max_level, a
+        COARSEN where can_coarsen is false) and realizes the rest.
+        mesh_epoch rises by one, for a round of all HOLD too; time does not
+        advance.
+
+        Raises:
+            RuntimeError: If no episode has begun.
+            ValueError: If marks has the wrong shape, a non-integer dtype or
+                a value outside the vocabulary. Nothing is changed.
+        """
+        if not self._episode:
+            raise RuntimeError("no episode: call reset first")
+        n_active = int(self._glue["mesh_state"](self._run).n_active)
+        self._glue["apply_marks"](self._run, check_marks(marks, n_active))
+        return self.get_state()
+
     # --- Verbs not built yet -------------------------------------------------
 
     def compute_error(self, indicators: Sequence[str], reduction: str) -> dict[str, np.ndarray]:
@@ -174,8 +220,8 @@ class JexpressoBackend:
         raise NotImplementedError("dry_run: built at bridge roadmap B4")
 
     def apply_marks(self, marks: np.ndarray) -> tuple[SolverState, AdaptReport]:
-        """Not built: bridge roadmap B3."""
-        raise NotImplementedError("apply_marks: built at bridge roadmap B3")
+        """Not built: the report is bridge roadmap B3.2. B3.1 built _adapt."""
+        raise NotImplementedError("apply_marks: the report is built at bridge roadmap B3.2")
 
     def step_interval(
         self, accumulate: Sequence[str], reduction: str, cadence: int, aux: Sequence[str] = ()

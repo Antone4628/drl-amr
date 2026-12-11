@@ -18,7 +18,7 @@ regenerated from a fresh Jexpresso checkout at the recorded commit.
 | Mesh | Generator | `gmsh <geo> -2 -setnumber …` |
 |---|---|---|
 | `gate2d_4x4_periodic`, `gate2d_8x8_periodic` | `conv_family_periodic.geo` | `nelemx N -setnumber nelemy N` |
-| `gate2d_4x4_periodic_native`, `gate2d_8x8_periodic_native`, `gate2d_16x16_periodic_native` | `gate_family_periodic_native.geo` | `nelemx N -setnumber nelemy N` |
+| `gate2d_4x4_periodic_native`, `gate2d_8x8_periodic_native`, `gate2d_16x16_periodic_native`, `gate2d_32x32_periodic_native` | `gate_family_periodic_native.geo` | `nelemx N -setnumber nelemy N` |
 | `gate2d_4x4_walled`, `gate2d_8x8_walled` | `gate_family_walls.geo` | `nelemx N -setnumber nelemy N -setnumber walls 2` |
 | `gate2d_4x4_channel` (periodic by tags only) | `gate_family_walls.geo` | `nelemx 4 -setnumber nelemy 4 -setnumber walls 1` |
 | `gate2d_4x4_channel_native`, `gate2d_8x8_channel_native` | `gate_family_walls_native.geo` | `nelemx N -setnumber nelemy N -setnumber walls 1` |
@@ -81,6 +81,8 @@ and `one-cell facets: …`), which every DG build prints.
 | `advection2d_dg_conv` | uniform runs, the brackets' coarse and fine members | `CONV_MESH` (a file name in `gmsh_grids/`), `CONV_DT` (0.0125), `CONV_NOP` (4), `CONV_TEND` (4.0) | — | as a `--run` of `bracket_2d` |
 | `advection2d_dg_insolve_native` | in-solve adaptation to level 1 across both periodic wraps, natively periodic 4×4, t = 20 | `INSOLVE_TEND` (20) | — | `bracket_2d --adaptive --mass-tol 3e-12`; `amr_overlay_2d --nex 4 --ney 4`; `tools.jexpresso.wrap_identity_check --nex 4 --ney 4 <log>` ‡ |
 | `advection2d_dg_insolve_l2_native` | in-solve adaptation to level 2 across both wraps, natively periodic 8×8, t = 20 | `INSOLVE_TEND` (20); `INSOLVE_SCRIPT=1` (a fixed five-adapt script in place of the indicator — run it with `INSOLVE_TEND=3`); `INSOLVE_DT_OUT` (0.5; 0.125 for the animation) | — | `bracket_2d --adaptive --no-l2-gate --nex 8 --ney 8 --mass-tol 3e-12`; `amr_overlay_2d --nex 8 --ney 8`; `tools.jexpresso.wrap_identity_check --nex 8 --ney 8 --n1-from centroid <log>` ‡ |
+| `advection2d_dg_insolve_l2_native_16x16`, `advection2d_dg_insolve_l2_native_32x32` | the level-2 case's deck on the natively periodic 16×16 and 32×32, run for timing by the bridge's throughput model | `INSOLVE_TEND` (20), `INSOLVE_DT_OUT` (0.5). Leave `INSOLVE_SCRIPT` unset: its script is the 8×8's and stops on these meshes | — | wall-clock and collector readings by the probes in `tools/jexpresso/bridge_b0/`, with no score |
+| `advection2d_dg_bridge` | the bridge's own case: scalar advection on a 4×4 gate mesh with no preadapt and `:amr_max_level` 3, driven through the glue (`backends/jexpresso/JexpressoGlue`) and the Python adapter and never by `run_case`. The adapt flags are the caller's, and the case's own hooks flag nothing | `BRIDGE_MESH` (`./meshes/gmsh_grids/gate2d_4x4_periodic_native.msh`; the walled 4×4 or `gate2d_4x4_channel_native.msh` otherwise) | — | the probes in `tools/jexpresso/bridge_b2/` and `tools/jexpresso/bridge_b3/`, and the tests in `tests/jexpresso/` |
 | `advection2d_dg_insolve_walled` | walls: the walled 4×4 and the channel (walls in y, natively periodic in x) — census, operator, in-solve adaptation to level 1 to t = 14, uniform runs | `WALL_MESH` (`./meshes/gmsh_grids/gate2d_4x4_walled.msh`); `WALL_PREADAPT` = `start` \| `corner_ll` \| `corner_ur` \| `interior`; `WALL_GRID_ONLY=1` (build, print the census, stop); `WALL_LAMR=0` (hold the preadapted mesh — the operator runs); `WALL_STATIC=1` (no preadapt; with `WALL_LAMR=0`, the uniform run on `WALL_MESH`); `INSOLVE_TEND` (14); `INSOLVE_DT_OUT` (0.5) | operator runs | operator: `gate_2d_mortar --dir <dump dir> --walls xy --expect-wall-sides 18 --expect-nelem 19 --expect-mortar-halves 4 --expect-wrap-mortar-halves 0` (walled, `corner_ll` and `corner_ur`), `--walls y --expect-wall-sides 9 --expect-nelem 19 --expect-mortar-halves 6 --expect-wrap-mortar-halves 2` (channel, `corner_ll`) †; in-solve: `bracket_2d --adaptive --no-l2-gate --walls xy` (walled) / `--walls y` (channel); `amr_overlay_2d --walls xy` / `--walls y` |
 | `advection2d_dg_walled` | build-only census (`:lgrid_only`) on the walled 4×4 | `WALL_MESH` (`./meshes/gmsh_grids/gate2d_4x4_walled.msh`), `WALL_PREADAPT` = `0` \| `1` | — | the build log's census lines |
 
@@ -168,8 +170,13 @@ the walled runs against the exact remaining-mass fraction (`bracket_2d --walls`)
 not against conserved mass.
 
 The bank is a snapshot, not a source of truth: the live case may move on, and the
-bank is re-copied whenever a case changes. One case is the exception. The bridge's
-glue (`backends/jexpresso/JexpressoGlue`) loads `advection2d_dg_insolve_native` from
-this directory, and its probes hold git's tree hash of it
-(`tools/jexpresso/bridge_b1/b12_case.jl` and `b12_case.py`): a change to that case
-here is a change to what the bridge runs and to the hash those probes expect.
+bank is re-copied whenever a case changes. Four cases are the exception, because
+the bridge runs them from this directory. Its glue
+(`backends/jexpresso/JexpressoGlue`) loads `advection2d_dg_insolve_native`, and its
+probes hold git's tree hash of that case (`tools/jexpresso/bridge_b1/b12_case.jl`
+and `b12_case.py`): a change to it here is a change to what the bridge runs and to
+the hash those probes expect. `advection2d_dg_bridge` exists only here and is the
+case every bridge probe from `bridge_b2/b24_*` onward loads. The two timing cases,
+`advection2d_dg_insolve_l2_native_16x16` and `_32x32`, are what the throughput
+model's timings were taken on, so a change to either makes those timings a record
+of a different case.

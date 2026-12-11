@@ -1,7 +1,7 @@
 """Tests for the Jexpresso backend's own logic, against a stand-in for the glue
 (backends/jexpresso/backend.py, backends/jexpresso/session.py).
 
-No Julia runs here. The stand-in is five plain Python functions with the
+No Julia runs here. The stand-in is six plain Python functions with the
 glue's names, which hand back a uniform base mesh in the glue's field names.
 The live adapter is judged by tools/jexpresso/bridge_b2/b24_adapter.py, run by
 hand (bridge roadmap B2.4, recipes section 8.28).
@@ -63,7 +63,7 @@ def base_mesh(epoch: int, amr_freq: int) -> types.SimpleNamespace:
 
 
 class FakeGlue:
-    """The glue's five functions, counting the epoch as verbs.jl does."""
+    """The glue's six functions, counting the epoch as verbs.jl does."""
 
     def __init__(self, deck_freq: int = 20) -> None:
         self.calls: list[tuple] = []
@@ -96,6 +96,11 @@ class FakeGlue:
         if run != self.run:
             raise RuntimeError("This run was replaced by a later start in this process")
         return base_mesh(self.epoch, self.freq)
+
+    def apply_marks(self, run, marks):
+        self.calls.append(("apply_marks", run))
+        self.epoch += 1
+        return run
 
     def handles(self) -> dict:
         return {name: getattr(self, name) for name in session.GLUE_NAMES}
@@ -306,8 +311,8 @@ def test_arrays_names_every_array_field_of_the_state():
 
 # --- session: the refusals that need no Julia ---------------------------------------
 
-def test_glue_names_are_the_five_the_backend_calls():
-    assert session.GLUE_NAMES == ("load_case", "build_mesh", "start_run", "reset_run", "mesh_state")
+def test_glue_names_are_the_six_the_backend_calls():
+    assert session.GLUE_NAMES == ("load_case", "build_mesh", "start_run", "reset_run", "mesh_state", "apply_marks")
 
 
 def test_start_julia_refuses_a_missing_variable(monkeypatch):

@@ -88,18 +88,36 @@ end
 const RUN_STARTED = Ref(false)
 "The run this process is on: the last one started. A later start replaces it."
 const CURRENT_RUN = Ref{Union{Nothing,RunningCase}}(nothing)
+"The run whose last adapt threw inside the solver, or `nothing`. A later start clears it."
+const BROKEN_RUN = Ref{Union{Nothing,RunningCase}}(nothing)
 
 """
     check_current(run)
 
-Throw unless `run` is the run this process is on. A start with `again=true`
-replaces the run before it. The two share one `inputs` and one output
-directory, so the replaced run is refused wherever it could read or write
-either.
+Throw unless `run` is the run this process is on and is whole. A start with
+`again=true` replaces the run before it. The two share one `inputs` and one
+output directory, so the replaced run is refused wherever it could read or
+write either. A run that `break_run!` marked is refused too: an adapt of it
+threw inside the solver, and nothing here knows what the solver was left
+holding.
 """
 function check_current(run::RunningCase)
     run === CURRENT_RUN[] ||
         error("This run was replaced by a later start in this process; JexpressoGlue works on the last run started.")
+    run === BROKEN_RUN[] &&
+        error("An adapt of this run threw inside the solver, and what the solver holds for it is not known to be whole; reset_run begins a new episode.")
+    return nothing
+end
+
+"""
+    break_run!(run)
+
+Mark `run` broken, so that `check_current` refuses it from here on. Called
+when an adapt throws after the solver's rebuild has begun. The next start
+clears the mark.
+"""
+function break_run!(run::RunningCase)
+    BROKEN_RUN[] = run
     return nothing
 end
 
@@ -157,6 +175,7 @@ function start_run(built::BuiltCase; again::Bool=false)
         solver_write_frame(params, u, inputs[:tinit], number, inputs)
         lists && solver_pvd_entry!(pvd_path, inputs[:tinit], number)
     end
+    BROKEN_RUN[] = nothing
     CURRENT_RUN[] = run
     return run
 end

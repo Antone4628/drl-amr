@@ -1,6 +1,7 @@
 # The contract's verbs on the Julia side, as far as the bridge has built
-# them: a reset onto the base mesh (bridge roadmap B2.4; the solver contract
-# v2, sections 5.3 and 6.2). `apply_marks` joins it at B3.1.
+# them: a reset onto the base mesh (bridge roadmap B2.4) and one round of
+# marks applied to the mesh (B3.1; the solver contract v2, sections 5.2, 5.3
+# and 6.2).
 #
 # A verb is what raises the contract's `mesh_epoch`. The loop's own functions
 # (`start_run`, `advance!`, `adapt!`, `replay!`) never do, so a run driven
@@ -59,6 +60,95 @@ function reset_run(case::LoadedCase; amr_freq::Integer)
         start_run(built; again=true)
     catch
         inputs[:amr_freq] = previous
+        rethrow()
+    end
+    MESH_EPOCH[] += 1
+    return run
+end
+
+
+"The solver's adapt flags: what the mesh reader and p4est's callbacks compare against."
+const FLAG_NOTHING = Cint(0)
+const FLAG_REFINE = Cint(1)
+const FLAG_COARSEN = Cint(2)
+
+"""
+    solver_flags(marks, n)
+
+One round of the contract's marks as the solver's adapt flags: a fresh
+`Vector{Cint}` of length `n` with COARSEN (-1) as 2, HOLD (0) as 0 and REFINE
+(1) as 1. It reads no run, so it can be handed a vector made by hand.
+
+Refused: anything that is not a vector of integers; a vector of `Bool`, which
+is an integer type here and is not a mark; a length other than `n`; a value
+outside the vocabulary.
+"""
+function solver_flags(marks, n::Integer)
+    marks isa AbstractVector{<:Integer} ||
+        error("The marks are a $(typeof(marks)); apply_marks takes a vector of integers, one mark per element.")
+    eltype(marks) <: Bool &&
+        error("The marks are a vector of Bool; the contract's marks are the integers -1, 0 and 1.")
+    length(marks) == n ||
+        error("There are $(length(marks)) marks for $n elements.")
+    flags = Vector{Cint}(undef, n)
+    for (e, mark) in enumerate(marks)
+        flags[e] = mark == 0 ? FLAG_NOTHING :
+                   mark == 1 ? FLAG_REFINE :
+                   mark == -1 ? FLAG_COARSEN :
+                   error("The mark at position $(e - 1) is $mark; the contract's marks are -1 (COARSEN), 0 (HOLD) and 1 (REFINE).")
+    end
+    return flags
+end
+
+"""
+    eligible_flags(flags, can_refine, can_coarsen)
+
+The flags with the ineligible ones cleared, as a fresh vector: a refine where
+`can_refine` is false and a coarsen where `can_coarsen` is false become
+nothing. The two masks are the state's. It writes none of its arguments and
+reads no run.
+
+A refine at the deck's maximum level has to be cleared here: the maximum is a
+rule of the case's adapt hook, which a caller's flags never pass through, and
+neither the mesh reader nor p4est's refine callback tests a level. A coarsen
+at level 0 or beside a refined sibling would be dropped by p4est, and is
+cleared here so that what the solver receives does not rest on that. A
+coarsen on some members of a complete family is eligible and passes through:
+whether the family merges is the realization.
+"""
+function eligible_flags(flags::Vector{Cint}, can_refine, can_coarsen)
+    length(flags) == length(can_refine) == length(can_coarsen) ||
+        error("There are $(length(flags)) flags for masks of lengths $(length(can_refine)) and $(length(can_coarsen)).")
+    kept = copy(flags)
+    for e in eachindex(kept)
+        if (kept[e] == FLAG_REFINE && !can_refine[e]) || (kept[e] == FLAG_COARSEN && !can_coarsen[e])
+            kept[e] = FLAG_NOTHING
+        end
+    end
+    return kept
+end
+
+"""
+    apply_marks(run, marks)
+
+Apply one round of the contract's marks to the mesh `run` is on and return
+`run`, now on the realized mesh. The marks are converted by `solver_flags`,
+the ineligible ones are cleared by `eligible_flags`, and `adapt!` realizes
+the rest. `mesh_epoch` rises by one, for a round of all HOLD too. Time does
+not advance.
+
+Refused, with nothing changed: what `mesh_state` refuses, a replaced or a
+broken run among it, and what `solver_flags` refuses. A throw out of `adapt!`
+comes from the solver's rebuild: `mesh_epoch` does not move, the run is
+marked broken, and the next `reset_run` begins a new episode.
+"""
+function apply_marks(run::RunningCase, marks)
+    state = mesh_state(run)
+    flags = eligible_flags(solver_flags(marks, state.n_active), state.can_refine, state.can_coarsen)
+    try
+        adapt!(run, flags)
+    catch
+        break_run!(run)
         rethrow()
     end
     MESH_EPOCH[] += 1
