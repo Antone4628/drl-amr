@@ -418,6 +418,10 @@ def process_log(src: str, split_at: list[int], today: str,
     first_num, last_num = nums[0], nums[-1]
     if nums != list(range(first_num, first_num + len(nums))):
         raise SplitError(f"LOG: decision headers are not consecutive from D-{first_num:03d}: {nums[:5]}...")
+    # Only volumes that end before this log's first entry are earlier epochs. A volume
+    # that overlaps the log is one this split would write again: it is left out here,
+    # and the output check below reports its path as an existing target.
+    existing = [v for v in existing if v[1] < first_num]
     expected_first = existing[-1][1] + 1 if existing else 1
     if first_num != expected_first:
         raise SplitError(f"LOG: the first entry is D-{first_num:03d}; the volumes in decisions/volumes/ "
