@@ -154,11 +154,15 @@ withenv(B11_VARIABLE => "1") do
     b11_record("V4_warning", b11_oneline(log))
 end
 
-# The cache half of C1, as this process sees it.
+# The cache half of C1, as this process sees it. The glue has exactly one
+# cache file. The solver has one for each of its worktrees that has been
+# loaded, so its count is at least one, and whether it was rebuilt is the
+# checkpoint's to judge, by the compiled libraries' sums.
 for name in ("Jexpresso", "JexpressoGlue")
     id = Base.identify_package(name)
     files = id === nothing ? String[] : Base.find_all_in_cache_path(id)
-    b11_check("C1", length(files) == 1, "cache_files_" * name, length(files))
+    b11_check("C1", name == "Jexpresso" ? length(files) >= 1 : length(files) == 1, "cache_files_" * name,
+              length(files))
     for f in sort(files)
         b11_record("cache_file", name, f)
     end
@@ -170,4 +174,3 @@ for line in sort([string(id.name, '\t', something(pkgversion(m), "none")) for (i
 end
 
 b11_finish()
-

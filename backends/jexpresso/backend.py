@@ -2,10 +2,12 @@
 
 JexpressoBackend speaks the nine verbs of contract.backend.SolverBackend
 (SOLVER_CONTRACT_V2 section 6) on one Jexpresso case held in this process
-through juliacall. Four verbs are built: describe, get_state and a reset onto
-the base mesh (bridge roadmap B2.4), and apply_marks, which applies one round
-of marks (B3.1) and returns the new state with its AdaptReport (B3.2). The
-other five raise NotImplementedError until their phases build them.
+through juliacall. Five verbs are built: describe, get_state and a reset onto
+the base mesh (bridge roadmap B2.4), apply_marks, which applies one round of
+marks (B3.1) and returns the new state with its AdaptReport (B3.2), and
+dry_run, which predicts that round with no mesh built (B4.1) and which
+describe() does not list yet (B4.2). The other four raise NotImplementedError
+until their phases build them.
 
 The backend never imports juliacall. An entry script starts Julia and fetches
 the glue's functions (backends/jexpresso/session.py) and hands them in, so a
@@ -235,15 +237,39 @@ class JexpressoBackend:
         """
         return self.apply_marks(marks)[0]
 
+    def dry_run(self, marks: np.ndarray) -> tuple[int, np.ndarray]:
+        """Predict what apply_marks(marks) would realize, changing nothing.
+
+        The glue converts the marks and clears the ineligible ones as
+        apply_marks does, then adapts the forest alone: no mesh is built, the
+        solution is not touched, mesh_epoch does not move and time does not
+        advance. describe() does not list the verb until bridge roadmap B4.2
+        shows its agreement with apply_marks on the harness's scripts.
+
+        Returns:
+            The predicted n_active, and the predicted realized flags,
+            (n_active,) int8, a read-only view of an array the glue made for
+            this call.
+
+        Raises:
+            RuntimeError: If no episode has begun.
+            ValueError: If marks has the wrong shape, a non-integer dtype or
+                a value outside the vocabulary. Nothing is changed.
+        """
+        if not self._episode:
+            raise RuntimeError("no episode: call reset first")
+        n_active = int(self._glue["mesh_state"](self._run).n_active)
+        checked = check_marks(marks, n_active)
+        record = self._glue["dry_run"](self._run, checked)
+        realized = np.asarray(record.realized)
+        realized.flags.writeable = False
+        return int(record.n_active), realized
+
     # --- Verbs not built yet -------------------------------------------------
 
     def compute_error(self, indicators: Sequence[str], reduction: str) -> dict[str, np.ndarray]:
         """Not built: bridge roadmap B5."""
         raise NotImplementedError("compute_error: built at bridge roadmap B5")
-
-    def dry_run(self, marks: np.ndarray) -> tuple[int, np.ndarray]:
-        """Not built: bridge roadmap B4."""
-        raise NotImplementedError("dry_run: built at bridge roadmap B4")
 
     def step_interval(
         self, accumulate: Sequence[str], reduction: str, cadence: int, aux: Sequence[str] = ()

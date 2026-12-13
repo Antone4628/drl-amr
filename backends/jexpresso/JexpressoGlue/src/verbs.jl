@@ -1,7 +1,7 @@
 # The contract's verbs on the Julia side, as far as the bridge has built
-# them: a reset onto the base mesh (bridge roadmap B2.4) and one round of
-# marks applied to the mesh (B3.1; the solver contract v2, sections 5.2, 5.3
-# and 6.2).
+# them: a reset onto the base mesh (bridge roadmap B2.4), one round of marks
+# applied to the mesh (B3.1; the solver contract v2, sections 5.2, 5.3 and
+# 6.2) and the same round predicted with no mesh built (B4.1; section 6.2).
 #
 # A verb is what raises the contract's `mesh_epoch`. The loop's own functions
 # (`start_run`, `advance!`, `adapt!`, `replay!`) never do, so a run driven
@@ -153,4 +153,90 @@ function apply_marks(run::RunningCase, marks)
     end
     MESH_EPOCH[] += 1
     return run
+end
+
+
+"""
+    realized_marks(flags)
+
+The solver's realized flags as the contract's marks, in a fresh `Vector{Int8}`:
+0 as HOLD (0), 1 as REFINE (1) and 2 as COARSEN (-1). It is `solver_flags`
+read backward, for flags that an adapt of the forest wrote. It reads no run,
+so it can be handed a vector made by hand.
+
+Refused: a value outside the solver's vocabulary.
+"""
+function realized_marks(flags::Vector{Cint})
+    realized = Vector{Int8}(undef, length(flags))
+    for (e, flag) in enumerate(flags)
+        realized[e] = flag == FLAG_NOTHING ? MARK_HOLD :
+                      flag == FLAG_REFINE ? MARK_REFINE :
+                      flag == FLAG_COARSEN ? MARK_COARSEN :
+                      error("The realized flag at position $(e - 1) is $flag; the solver's flags are 0, 1 and 2.")
+    end
+    return realized
+end
+
+"""
+    check_dry_count(n_old, realized, n_new)
+
+Throw unless the count a dry run predicts is the count its realized marks
+give: a refined element becomes four, and four merged siblings become one, so
+`n_new` is `n_old` plus 3 for each REFINE and less 3 for each four COARSEN.
+The count comes from the adapted forest and the marks from a walk over the
+two forests, so a difference means one of the two readings is wrong. It reads
+no run, so it can be handed values made by hand.
+
+Refused: a number of COARSEN marks that is not a multiple of four, and a
+count that the marks do not give.
+"""
+function check_dry_count(n_old::Integer, realized::AbstractVector{<:Integer}, n_new::Integer)
+    refined = count(==(MARK_REFINE), realized)
+    merged = count(==(MARK_COARSEN), realized)
+    merged % 4 == 0 ||
+        error("$merged elements read COARSEN in the predicted marks; siblings merge in fours.")
+    wanted = n_old + 3 * refined - 3 * div(merged, 4)
+    n_new == wanted ||
+        error("The adapted forest has $n_new leaves, and the predicted marks give $wanted from $n_old elements.")
+    return nothing
+end
+
+"""
+What a dry run predicts (the solver contract v2, section 6.1): the element
+count after the round, and one realized mark per element of the mesh the run
+is on, in the contract's vocabulary. It is built by keyword.
+"""
+Base.@kwdef struct DryRecord
+    n_active::Int
+    realized::Vector{Int8}
+end
+
+"""
+    dry_run(run, marks)
+
+Predict what `apply_marks(run, marks)` would realize, and change nothing: the
+element count afterward and the realized mark of every element, as a
+`DryRecord`. The marks are converted by `solver_flags` and the ineligible
+ones cleared by `eligible_flags`, as `apply_marks` does, and the forest of the
+model the run holds is adapted with them, with no mesh built
+(`forest_dry_run`). `realized` is by levels, as the report's is: REFINE where
+an element's children would be elements afterward, COARSEN where its parent
+would be, HOLD where it would be itself.
+
+The run stays on its mesh. `mesh_epoch` does not move, no adapt is counted,
+time does not advance, and the caller's marks are not written. Unlike the
+other verbs of this file it gives the process no new mesh.
+
+Refused, with nothing changed: what `mesh_state` refuses, a replaced or a
+broken run among it, and what `solver_flags` refuses. A throw from
+`forest_dry_run`, `realized_marks` or `check_dry_count` leaves the run as it
+was and does not mark it broken: the solver's rebuild was never entered.
+"""
+function dry_run(run::RunningCase, marks)
+    state = mesh_state(run)
+    flags = eligible_flags(solver_flags(marks, state.n_active), state.can_refine, state.can_coarsen)
+    n_new = forest_dry_run(run.partitioned_model, flags)
+    realized = realized_marks(flags)
+    check_dry_count(state.n_active, realized, n_new)
+    return DryRecord(n_active=n_new, realized=realized)
 end

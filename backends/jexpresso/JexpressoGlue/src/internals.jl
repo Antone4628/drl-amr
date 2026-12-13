@@ -13,7 +13,9 @@
 # for the contract's state (B2.1); the conforming and the 2:1 face lists of
 # the DG build, read for the state's neighbors (B2.2); the forest of the
 # model a run holds, walked for the state's families, and the wrapper
-# package's directory and version (B2.3).
+# package's directory and version (B2.3); GridapP4est's forest-only adapt
+# and the destroy of the forest it returns, for the contract's dry run
+# (B4.1).
 
 "The root directory of the Jexpresso source this process loaded."
 jexpresso_root() = pkgdir(Jexpresso)
@@ -603,4 +605,68 @@ function forest_leaves(model)
             error("The walk found $(length(level)) leaves and the forest holds $(forest.local_num_quadrants).")
     end
     return (tree=tree_of, level=level, starts=starts)
+end
+
+# --- The forest-only adapt, for the contract's dry run -----------------------------
+# The adapt of a model is `_refine_coarsen_balance!` followed by the model
+# build (OctreeDistributedDiscreteModels.jl lines 1593 to 1676 of the verified
+# package). The first half alone copies the model's forest, refines, coarsens
+# and balances the copy with the callbacks every adapt uses, writes the
+# realized flags over the flags it was handed (`pXest_update_flags!`, lines
+# 554 to 603) and returns the copy's pointer, which is the caller's to
+# destroy. Before it copies, it writes the forest it was given: each
+# quadrant's payload is set from the flags and the forest's `user_pointer` to
+# their address (line 1607). It changes none of that forest's quadrants, and
+# nothing reads the payload or the pointer outside an adapt, which sets both
+# first. The copy is destroyed here, and its pointer never leaves this file.
+
+"""
+    forest_dry_run(model, flags)
+
+The leaf count one adapt with `flags` would give the model's forest, with no
+mesh built. `flags` is the solver's flags, one per element, and it is
+overwritten: afterward it holds the realized flags, 0 for an element that
+would stay, 1 for one that would be refined and 2 for one that would be merged
+with its siblings. The caller hands in a vector it does not need back.
+
+The adapted forest is destroyed before the call returns. The model's own
+forest keeps its leaves; its quadrants' payload and its `user_pointer` are
+left as the call wrote them.
+
+Refused before anything is written: a forest that is not a 2D p4est; a
+pointer that is null or of another type; a forest on more than one rank; and
+flags that do not number the forest's leaves. Refused afterward: an adapted
+forest whose pointer is null, and a model's forest whose `user_pointer` is
+not the address of `flags`, which would mean the realized flags were written
+somewhere else.
+"""
+function forest_dry_run(model, flags::Vector{Cint})
+    model.pXest_type isa Jexpresso.GridapP4est.P4estType ||
+        error("The model's forest is a $(typeof(model.pXest_type)); JexpressoGlue adapts a 2D p4est only.")
+    held = model.ptr_pXest
+    (held isa Ptr{Jexpresso.P4est_wrapper.p4est_t} && held != C_NULL) ||
+        error("The model's forest pointer is a $(typeof(held)), or null; JexpressoGlue adapts a live 2D p4est only.")
+    # One vector per rank, as the mesh reader hands them over (mesh.jl lines
+    # 1934 to 1939). On one rank the one item is `flags` itself.
+    per_rank = map(_ -> flags, model.dmodel.models)
+    leaves = 0
+    written = false
+    GC.@preserve model flags per_rank begin
+        forest = unsafe_load(held)
+        forest.mpisize == 1 ||
+            error("The forest is on $(forest.mpisize) ranks; JexpressoGlue adapts a forest on one.")
+        forest.local_num_quadrants == length(flags) ||
+            error("There are $(length(flags)) flags for a forest of $(forest.local_num_quadrants) leaves.")
+        adapted = Jexpresso.GridapP4est._refine_coarsen_balance!(model, per_rank)
+        adapted == C_NULL && error("The forest-only adapt returned a null pointer.")
+        try
+            leaves = Int(unsafe_load(adapted).local_num_quadrants)
+            written = unsafe_load(held).user_pointer == Ptr{Cvoid}(pointer(flags))
+        finally
+            Jexpresso.GridapP4est.pXest_destroy(model.pXest_type, adapted)
+        end
+    end
+    written ||
+        error("The model's forest does not point at the flags after the call; the realized flags are not in them.")
+    return leaves
 end

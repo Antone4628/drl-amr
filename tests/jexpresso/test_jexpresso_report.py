@@ -73,7 +73,7 @@ def record_of(realized, new_to_old, new_kind, epoch_old, epoch_new) -> types.Sim
 
 
 class ReportGlue:
-    """The glue's seven functions: the epoch rises at a reset and at apply_marks."""
+    """The glue's eight functions: the epoch rises at a reset and at apply_marks."""
 
     def __init__(self) -> None:
         self.calls: list[str] = []
@@ -112,6 +112,10 @@ class ReportGlue:
         rows = np.full((N, 4), -1, dtype=np.int32)
         rows[:, 0] = np.arange(N)
         return record_of(np.zeros(N), rows, np.zeros(N), before.mesh_epoch, after.mesh_epoch)
+
+    def dry_run(self, run, marks):
+        self.calls.append("dry_run")
+        return types.SimpleNamespace(n_active=N, realized=np.zeros(N, dtype=np.int8))
 
     def handles(self) -> dict:
         return {name: getattr(self, name) for name in session.GLUE_NAMES}
