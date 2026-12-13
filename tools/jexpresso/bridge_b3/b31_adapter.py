@@ -13,7 +13,7 @@ plain-Julia process's. This script judges the signals that live here:
        the next epoch, for marks of dtype int64, read-only int8, int32,
        strided int8 and a list, and get_state then returns equal arrays
   P5   a wrong shape, a float dtype, a bool dtype and a value outside the
-       vocabulary each raise ValueError and move nothing (the public apply_marks 
+       vocabulary each raise ValueError and move nothing (the public apply_marks
        is built from bridge roadmap B3.2, and b32_adapter.py judges it)
   V4   topology_violations returns nothing on every state, level 3 among them
   H3   the harness's cells places every centroid on its level's grid, and

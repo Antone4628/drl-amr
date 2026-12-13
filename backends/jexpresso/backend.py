@@ -6,6 +6,7 @@ through juliacall. Four verbs are built: describe, get_state and a reset onto
 the base mesh (bridge roadmap B2.4), and apply_marks, which applies one round
 of marks (B3.1) and returns the new state with its AdaptReport (B3.2). The
 other five raise NotImplementedError until their phases build them.
+
 The backend never imports juliacall. An entry script starts Julia and fetches
 the glue's functions (backends/jexpresso/session.py) and hands them in, so a
 test can hand in plain Python functions instead.
