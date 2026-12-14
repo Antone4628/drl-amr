@@ -2,12 +2,13 @@
 
 JexpressoBackend speaks the nine verbs of contract.backend.SolverBackend
 (SOLVER_CONTRACT_V2 section 6) on one Jexpresso case held in this process
-through juliacall. Five verbs are built: describe, get_state and a reset onto
+through juliacall. Six verbs are built: describe, get_state and a reset onto
 the base mesh (bridge roadmap B2.4), apply_marks, which applies one round of
-marks (B3.1) and returns the new state with its AdaptReport (B3.2), and
-dry_run, which predicts that round with no mesh built (B4.1) and which
-describe() lists as an optional verb (B4.2). The other four raise
-NotImplementedError until their phases build them.
+marks (B3.1) and returns the new state with its AdaptReport (B3.2), dry_run,
+which predicts that round with no mesh built (B4.1) and which describe()
+lists as an optional verb (B4.2), and compute_error, which returns the glue's
+registered indicators by name under one of its two reductions (B5.1). The
+other three raise NotImplementedError until their phases build them.
 
 The backend never imports juliacall. An entry script starts Julia and fetches
 the glue's functions (backends/jexpresso/session.py) and hands them in, so a
@@ -108,8 +109,9 @@ class JexpressoBackend:
     """SolverBackend over one Jexpresso case, loaded by the glue.
 
     The constructor loads the case, builds its mesh and starts it once, and
-    reads nvar and max_level from that start, so describe() needs no reset.
-    That first start is not an episode: get_state raises until reset.
+    reads nvar and max_level from that start and the indicators' and the
+    reductions' names from the glue, so describe() needs no reset and calls
+    nothing. That first start is not an episode: get_state raises until reset.
 
     Args:
         glue: The glue's functions by name, as session.glue_handles()
@@ -147,12 +149,13 @@ class JexpressoBackend:
         built = self._glue["build_mesh"](self._case)
         self._run = self._glue["start_run"](built)
         first = self._glue["mesh_state"](self._run)
+        indicators, reductions = self._glue["error_names"]()
         self._info = BackendInfo(
             ndim=int(first.ndim),
             nvar=int(first.nvar),
             max_level=int(first.max_level),
-            indicators=(),
-            reductions=(),
+            indicators=tuple(str(name) for name in indicators),
+            reductions=tuple(str(name) for name in reductions),
             ic_params={},
             optional_verbs=frozenset({"dry_run"}),
         )
@@ -265,11 +268,47 @@ class JexpressoBackend:
         realized.flags.writeable = False
         return int(record.n_active), realized
 
-    # --- Verbs not built yet -------------------------------------------------
+    # --- The indicators ------------------------------------------------------
 
     def compute_error(self, indicators: Sequence[str], reduction: str) -> dict[str, np.ndarray]:
-        """Not built: bridge roadmap B5."""
-        raise NotImplementedError("compute_error: built at bridge roadmap B5")
+        """Return one (n_active, n_comp) float64 array per indicator name.
+
+        The glue reads the solution once and runs each named indicator on the
+        variables the reduction chooses: every variable for per_variable, the
+        one declared variable for scalar. Stateless: nothing is kept between
+        calls, and the mesh, the solution, mesh_epoch and time are as they
+        were. One call of the glue serves every name.
+
+        Returns:
+            The arrays by name, in the order asked, a repeated name once.
+            Each is a read-only view of an array the glue made for this call.
+            No name gives an empty mapping, and the glue is not called.
+
+        Raises:
+            RuntimeError: If no episode has begun.
+            ValueError: If a name or the reduction is not one describe()
+                lists. The glue is not called.
+        """
+        if not self._episode:
+            raise RuntimeError("no episode: call reset first")
+        unknown = [name for name in indicators if name not in self._info.indicators]
+        if unknown:
+            raise ValueError(
+                f"indicators: unknown names {unknown}, expected names from {list(self._info.indicators)}"
+            )
+        if reduction not in self._info.reductions:
+            raise ValueError(f"reduction: {reduction!r}, expected one of {list(self._info.reductions)}")
+        names = list(dict.fromkeys(indicators))
+        if not names:
+            return {}
+        out = {}
+        for name, matrix in zip(names, self._glue["compute_error"](self._run, names, reduction), strict=True):
+            view = np.asarray(matrix)
+            view.flags.writeable = False
+            out[name] = view
+        return out
+
+    # --- Verbs not built yet -------------------------------------------------
 
     def step_interval(
         self, accumulate: Sequence[str], reduction: str, cadence: int, aux: Sequence[str] = ()

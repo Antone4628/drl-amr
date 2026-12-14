@@ -15,7 +15,8 @@
 # model a run holds, walked for the state's families, and the wrapper
 # package's directory and version (B2.3); GridapP4est's forest-only adapt
 # and the destroy of the forest it returns, for the contract's dry run
-# (B4.1).
+# (B4.1). Repeated and not reached: the layout of the solution vector, read
+# element by element for the contract's indicators (B5.1).
 
 "The root directory of the Jexpresso source this process loaded."
 jexpresso_root() = pkgdir(Jexpresso)
@@ -527,6 +528,49 @@ mesh_mortar_parent_count(mesh) = length(mesh.dg_ncfp_p)
 
 "The number of solution variables: the parameters' `neqs`."
 solver_nvar(params) = Int(params.neqs)
+
+# --- The solution, read element by element for the contract's indicators ---------
+# The solution vector holds one variable after another, each over all nodes:
+# entry (v - 1) * npoin + ip is variable v at node ip. That is the layout
+# `u2uaux!` unpacks (src/kernel/operators/rhs.jl lines 29 to 35) and
+# `params_setup` packs (src/kernel/infrastructure/params_setup.jl lines 293
+# to 296). It is repeated here and the solver's function is not called: the
+# solver unpacks into the parameters' `uaux`, and a read for an indicator
+# writes nothing a run holds.
+
+"""
+    solution_values(u, mesh, nvar)
+
+The solution vector `u` element by element, as a fresh
+`(nelem, ngl, ngl, nvar)` array of `Float64`: entry `[e, i, j, v]` is
+variable `v` at the node `connijk[e, i, j, 1]`. Under the DG build each
+element owns its nodes, so no value is read twice. It takes the vector and
+the mesh and no run, so it can be handed the state inside a solve.
+
+Refused: a vector whose length is not `npoin * nvar`, and a `connijk` that
+is not `(nelem, ngl, ngl, 1)`, which is the 2D form.
+"""
+function solution_values(u::AbstractVector, mesh, nvar::Integer)
+    npoin, nelem, ngl = Int(mesh.npoin), Int(mesh.nelem), Int(mesh.ngl)
+    length(u) == npoin * nvar ||
+        error("The solution vector has $(length(u)) entries for $npoin nodes and $nvar variables.")
+    connijk = mesh.connijk
+    size(connijk) == (nelem, ngl, ngl, 1) ||
+        error("connijk has size $(size(connijk)); JexpressoGlue reads a 2D mesh's, ($nelem, $ngl, $ngl, 1).")
+    return gather_values(u, connijk, npoin, nelem, ngl, Int(nvar))
+end
+
+"""
+The loop of `solution_values`, behind a call of its own: `mesh.connijk` has
+no type the compiler knows where it is read, and here it does.
+"""
+function gather_values(u, connijk, npoin::Int, nelem::Int, ngl::Int, nvar::Int)
+    values = Array{Float64,4}(undef, nelem, ngl, ngl, nvar)
+    for v in 1:nvar, j in 1:ngl, i in 1:ngl, e in 1:nelem
+        values[e, i, j, v] = u[(v - 1) * npoin + connijk[e, i, j, 1]]
+    end
+    return values
+end
 
 # --- The forest of a run's model, read for the contract's families ---------------
 # The model is GridapP4est's `OctreeDistributedDiscreteModel`, a mutable struct

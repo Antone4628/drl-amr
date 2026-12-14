@@ -10,9 +10,10 @@ The Julia reporter prints the ``state`` lines and judges R4 at four readings
 with the plain-Julia process's. This script judges the signals that live here:
 
   P1   the backend is a SolverBackend, and describe() before any reset is
-       ndim 2, nvar 1, max_level 3 and dry_run the one optional verb offered
-  P2   get_state before the first reset raises RuntimeError, and each of the
-       four verbs not built raises NotImplementedError
+       ndim 2, nvar 1, max_level 3, no indicator, the two reductions and
+       dry_run the one optional verb offered
+  P2   get_state and compute_error before the first reset raise RuntimeError,
+       and each of the three verbs not built raises NotImplementedError
   P3   reset refuses a non-empty ic and an amr_freq of 0 with ValueError and
        an initial_level of 1 with NotImplementedError, and none of the three
        moves mesh_epoch
@@ -52,7 +53,7 @@ MESHES = {
     "channel": ("gate2d_4x4_channel_native.msh", "dc462d1d17d2d52794c500a407bdec8823d45c0f", (True, False)),
 }
 RECORDED = ("OPENBLAS_NUM_THREADS", "PYTHON_JULIACALL_HANDLE_SIGNALS", "JEXPRESSO_GLUE_UNVERIFIED", "BRIDGE_MESH")
-NOT_BUILT = ("compute_error", "step_interval", "get_snapshot", "reinitialize_ic")
+NOT_BUILT = ("step_interval", "get_snapshot", "reinitialize_ic")
 
 
 def line(*parts):
@@ -147,8 +148,8 @@ def main():
         check("P1", (info.ndim, info.nvar, info.max_level) == (2, 1, 3), "ndim_nvar_max_level",
               info.ndim, info.nvar, info.max_level)
         nothing_offered = (info.indicators, info.reductions, dict(info.ic_params), info.optional_verbs) == (
-            (), (), {}, frozenset({"dry_run"}))
-        check("P1", nothing_offered, "no_indicator_reduction_or_ic_parameter_and_dry_run_the_one_optional_verb")
+            (), ("scalar", "per_variable"), {}, frozenset({"dry_run"}))
+        check("P1", nothing_offered, "no_indicator_or_ic_parameter_two_reductions_and_dry_run_the_one_optional_verb")
         check("P1", int(reading("zero", backend._run)) == 0, "the_constructor's_start_is_epoch_0")
 
         # --- P2: no episode yet, and the verbs not built ---
@@ -162,6 +163,8 @@ def main():
             "get_snapshot": lambda: backend.get_snapshot(),
             "reinitialize_ic": lambda: backend.reinitialize_ic(),
         }
+        check("P2", raised(calls["compute_error"]) == "RuntimeError", "compute_error_before_reset",
+              raised(calls["compute_error"]))
         for name in NOT_BUILT:
             check("P2", raised(calls[name]) == "NotImplementedError", name, raised(calls[name]))
 

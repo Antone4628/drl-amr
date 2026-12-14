@@ -61,7 +61,7 @@ def strip_mesh(epoch: int) -> types.SimpleNamespace:
 
 
 class DryGlue:
-    """The glue's eight functions: dry_run predicts three more elements per REFINE mark and moves nothing."""
+    """The glue's ten functions: dry_run predicts three more elements per REFINE mark and moves nothing."""
 
     def __init__(self) -> None:
         self.calls: list[str] = []
@@ -115,6 +115,12 @@ class DryGlue:
         realized = np.where(np.asarray(marks) == REFINE, REFINE, HOLD).astype(np.int8)
         self.made.append(realized)
         return types.SimpleNamespace(n_active=N + 3 * int((realized == REFINE).sum()), realized=realized)
+
+    def error_names(self):
+        return (), ("scalar", "per_variable")
+
+    def compute_error(self, run, names, reduction):
+        return [np.zeros((N, 1)) for _ in names]
 
     def handles(self) -> dict:
         return {name: getattr(self, name) for name in session.GLUE_NAMES}

@@ -61,7 +61,7 @@ def strip_mesh(epoch: int) -> types.SimpleNamespace:
 
 
 class MarksGlue:
-    """The glue's eight functions: the epoch rises at a reset and at apply_marks."""
+    """The glue's ten functions: the epoch rises at a reset and at apply_marks."""
 
     def __init__(self) -> None:
         self.calls: list[str] = []
@@ -112,6 +112,12 @@ class MarksGlue:
     def dry_run(self, run, marks):
         self.calls.append("dry_run")
         return types.SimpleNamespace(n_active=N, realized=np.zeros(N, dtype=np.int8))
+
+    def error_names(self):
+        return (), ("scalar", "per_variable")
+
+    def compute_error(self, run, names, reduction):
+        return [np.zeros((N, 1)) for _ in names]
 
     def handles(self) -> dict:
         return {name: getattr(self, name) for name in session.GLUE_NAMES}

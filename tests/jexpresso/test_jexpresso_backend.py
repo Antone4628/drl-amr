@@ -1,7 +1,7 @@
 """Tests for the Jexpresso backend's own logic, against a stand-in for the glue
 (backends/jexpresso/backend.py, backends/jexpresso/session.py).
 
-No Julia runs here. The stand-in is six plain Python functions with the
+No Julia runs here. The stand-in is ten plain Python functions with the
 glue's names, which hand back a uniform base mesh in the glue's field names.
 The live adapter is judged by tools/jexpresso/bridge_b2/b24_adapter.py, run by
 hand (bridge roadmap B2.4, recipes section 8.28).
@@ -63,7 +63,7 @@ def base_mesh(epoch: int, amr_freq: int) -> types.SimpleNamespace:
 
 
 class FakeGlue:
-    """The glue's eight functions, counting the epoch as verbs.jl does."""
+    """The glue's ten functions, counting the epoch as verbs.jl does."""
 
     def __init__(self, deck_freq: int = 20) -> None:
         self.calls: list[tuple] = []
@@ -119,6 +119,14 @@ class FakeGlue:
         self.calls.append(("dry_run", run))
         return types.SimpleNamespace(n_active=NX * NY, realized=np.zeros(NX * NY, dtype=np.int8))
 
+    def error_names(self):
+        self.calls.append(("error_names",))
+        return (), ("scalar", "per_variable")
+
+    def compute_error(self, run, names, reduction):
+        self.calls.append(("compute_error", run, list(names), reduction))
+        return [np.zeros((NX * NY, 1)) for _ in names]
+
     def handles(self) -> dict:
         return {name: getattr(self, name) for name in session.GLUE_NAMES}
 
@@ -149,6 +157,7 @@ def test_the_constructor_loads_builds_and_starts_once(fake, backend):
         ("build_mesh", "case"),
         ("start_run", "built"),
         ("mesh_state", 1),
+        ("error_names",),
     ]
     assert fake.epoch == 0
 
@@ -198,7 +207,7 @@ def test_describe_needs_no_reset_and_is_read_from_the_first_start(backend):
     info = backend.describe()
     assert isinstance(info, BackendInfo)
     assert (info.ndim, info.nvar, info.max_level) == (2, 1, 3)
-    assert info.indicators == () and info.reductions == ()
+    assert info.indicators == () and info.reductions == ("scalar", "per_variable")
     assert dict(info.ic_params) == {}
     assert info.optional_verbs == frozenset({"dry_run"})
 
@@ -218,12 +227,11 @@ def test_get_state_before_reset_raises(backend):
 @pytest.mark.parametrize(
     "call",
     [
-        lambda b: b.compute_error(["ind"], "scalar"),
         lambda b: b.step_interval(["ind"], "scalar", 1),
         lambda b: b.get_snapshot(),
         lambda b: b.reinitialize_ic(),
     ],
-    ids=["compute_error", "step_interval", "get_snapshot", "reinitialize_ic"],
+    ids=["step_interval", "get_snapshot", "reinitialize_ic"],
 )
 def test_verbs_not_built_raise(backend, call):
     backend.reset({}, amr_freq=1, initial_level=0)
@@ -326,9 +334,10 @@ def test_arrays_names_every_array_field_of_the_state():
 
 # --- session: the refusals that need no Julia ---------------------------------------
 
-def test_glue_names_are_the_eight_the_backend_calls():
+def test_glue_names_are_the_ten_the_backend_calls():
     assert session.GLUE_NAMES == (
         "load_case", "build_mesh", "start_run", "reset_run", "mesh_state", "apply_marks", "adapt_report", "dry_run",
+        "error_names", "compute_error",
     )
 
 

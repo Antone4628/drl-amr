@@ -1,7 +1,8 @@
 # The contract's verbs on the Julia side, as far as the bridge has built
 # them: a reset onto the base mesh (bridge roadmap B2.4), one round of marks
 # applied to the mesh (B3.1; the solver contract v2, sections 5.2, 5.3 and
-# 6.2) and the same round predicted with no mesh built (B4.1; section 6.2).
+# 6.2), the same round predicted with no mesh built (B4.1; section 6.2) and
+# the error indicators computed by name (B5.1; section 6.2).
 #
 # A verb is what raises the contract's `mesh_epoch`. The loop's own functions
 # (`start_run`, `advance!`, `adapt!`, `replay!`) never do, so a run driven
@@ -224,8 +225,9 @@ an element's children would be elements afterward, COARSEN where its parent
 would be, HOLD where it would be itself.
 
 The run stays on its mesh. `mesh_epoch` does not move, no adapt is counted,
-time does not advance, and the caller's marks are not written. Unlike the
-other verbs of this file it gives the process no new mesh.
+time does not advance, and the caller's marks are not written. Like
+`compute_error`, and unlike the verbs above it, it gives the process no new
+mesh.
 
 Refused, with nothing changed: what `mesh_state` refuses, a replaced or a
 broken run among it, and what `solver_flags` refuses. A throw from
@@ -239,4 +241,32 @@ function dry_run(run::RunningCase, marks)
     realized = realized_marks(flags)
     check_dry_count(state.n_active, realized, n_new)
     return DryRecord(n_active=n_new, realized=realized)
+end
+
+
+"""
+    compute_error(run, names, reduction)
+
+The registered indicators named in `names`, computed on the solution the run
+holds now: one fresh `(n_active, n_comp)` matrix of `Float64` per name, in
+the order of `names`, as a vector. The solution is read once, element by
+element (`solution_values`), and `reduce_errors` runs each indicator on the
+variables the reduction chooses, with `run` as the indicators' second
+argument. `per_variable` gives one column per variable. `scalar` gives one
+column, the declared variable's: a case with one variable declares it, and
+with more than one none is declared yet.
+
+Nothing is kept between calls and nothing the run holds is written: the
+indicator and the reduction are arguments. The run stays on its mesh.
+`mesh_epoch` does not move, no adapt is counted and time does not advance.
+The state is not read.
+
+Refused, with nothing changed: a replaced or a broken run, and what
+`solution_values` and `reduce_errors` refuse.
+"""
+function compute_error(run::RunningCase, names, reduction)
+    check_current(run)
+    nvar = solver_nvar(run.prob.p)
+    values = solution_values(run.u, run_mesh(run), nvar)
+    return reduce_errors(names, String(reduction), values, run; scalar_variable=nvar == 1 ? 1 : nothing)
 end

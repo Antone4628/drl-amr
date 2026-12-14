@@ -27,6 +27,7 @@ JULIACALL_VERSION = "0.9.36"
 # The glue's functions the backend calls, each fetched once and kept.
 GLUE_NAMES = (
     "load_case", "build_mesh", "start_run", "reset_run", "mesh_state", "apply_marks", "adapt_report", "dry_run",
+    "error_names", "compute_error",
 )
 
 

@@ -18,6 +18,7 @@ include("case.jl")
 include("loop.jl")
 include("state.jl")
 include("report.jl")
+include("error.jl")
 include("verbs.jl")
 
 function __init__()
