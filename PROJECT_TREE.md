@@ -1,6 +1,6 @@
 # Project Tree
 
-Generated: 2026-12-13 15:41:41
+Generated: 2026-12-13 20:40:51
 Project: drl-amr
 Included: .py
 Data dirs: collapsed
@@ -220,7 +220,10 @@ drl-amr/
 │   │   │   ├── b34_controls.py
 │   │   │   └── b34_rounds.py
 │   │   ├── bridge_b4/
-│   │   │   └── b41_adapter.py
+│   │   │   ├── b41_adapter.py
+│   │   │   ├── b42_controls.py
+│   │   │   ├── b42_cost.py
+│   │   │   └── b42_harness.py
 │   │   ├── cases/
 │   │   │   ├── advection2d_dg_amr/
 │   │   │   ├── advection2d_dg_amr_native/

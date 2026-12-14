@@ -200,7 +200,7 @@ def test_describe_needs_no_reset_and_is_read_from_the_first_start(backend):
     assert (info.ndim, info.nvar, info.max_level) == (2, 1, 3)
     assert info.indicators == () and info.reductions == ()
     assert dict(info.ic_params) == {}
-    assert info.optional_verbs == frozenset()
+    assert info.optional_verbs == frozenset({"dry_run"})
 
 
 def test_describe_calls_nothing(fake, backend):

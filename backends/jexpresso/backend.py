@@ -6,8 +6,8 @@ through juliacall. Five verbs are built: describe, get_state and a reset onto
 the base mesh (bridge roadmap B2.4), apply_marks, which applies one round of
 marks (B3.1) and returns the new state with its AdaptReport (B3.2), and
 dry_run, which predicts that round with no mesh built (B4.1) and which
-describe() does not list yet (B4.2). The other four raise NotImplementedError
-until their phases build them.
+describe() lists as an optional verb (B4.2). The other four raise
+NotImplementedError until their phases build them.
 
 The backend never imports juliacall. An entry script starts Julia and fetches
 the glue's functions (backends/jexpresso/session.py) and hands them in, so a
@@ -154,7 +154,7 @@ class JexpressoBackend:
             indicators=(),
             reductions=(),
             ic_params={},
-            optional_verbs=frozenset(),
+            optional_verbs=frozenset({"dry_run"}),
         )
         self._episode = False
 
@@ -243,8 +243,8 @@ class JexpressoBackend:
         The glue converts the marks and clears the ineligible ones as
         apply_marks does, then adapts the forest alone: no mesh is built, the
         solution is not touched, mesh_epoch does not move and time does not
-        advance. describe() does not list the verb until bridge roadmap B4.2
-        shows its agreement with apply_marks on the harness's scripts.
+        advance. describe() lists the verb: on the harness's scripts its
+        prediction is what apply_marks realizes (bridge roadmap B4.2).
 
         Returns:
             The predicted n_active, and the predicted realized flags,

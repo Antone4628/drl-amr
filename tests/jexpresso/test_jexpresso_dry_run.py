@@ -142,10 +142,28 @@ def test_dry_run_is_one_of_the_names_the_session_fetches():
     assert "dry_run" in session.GLUE_NAMES
 
 
-def test_dry_run_is_an_optional_verb_that_describe_does_not_list_yet(backend):
+def test_dry_run_is_the_one_optional_verb_that_describe_lists(backend):
     assert "dry_run" in OPTIONAL_VERBS
-    assert backend.describe().optional_verbs == frozenset()
+    assert backend.describe().optional_verbs == frozenset({"dry_run"})
     assert isinstance(backend, SolverBackend)
+
+
+OPTIONAL_CALLS = {
+    "dry_run": lambda b: b.dry_run(some_marks()),
+    "get_snapshot": lambda b: b.get_snapshot(),
+    "reinitialize_ic": lambda b: b.reinitialize_ic(),
+}
+
+
+@pytest.mark.parametrize("verb", sorted(OPTIONAL_VERBS))
+def test_an_optional_verb_is_listed_exactly_when_it_is_built(backend, verb):
+    backend.reset({}, amr_freq=20, initial_level=0)
+    try:
+        OPTIONAL_CALLS[verb](backend)
+        built = True
+    except NotImplementedError:
+        built = False
+    assert (verb in backend.describe().optional_verbs) == built
 
 
 # --- The call -------------------------------------------------------------------

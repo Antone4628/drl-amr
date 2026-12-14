@@ -10,7 +10,7 @@ The Julia reporter prints the ``state`` lines and judges R4 at four readings
 with the plain-Julia process's. This script judges the signals that live here:
 
   P1   the backend is a SolverBackend, and describe() before any reset is
-       ndim 2, nvar 1, max_level 3 and nothing else offered
+       ndim 2, nvar 1, max_level 3 and dry_run the one optional verb offered
   P2   get_state before the first reset raises RuntimeError, and each of the
        four verbs not built raises NotImplementedError
   P3   reset refuses a non-empty ic and an amr_freq of 0 with ValueError and
@@ -22,7 +22,7 @@ with the plain-Julia process's. This script judges the signals that live here:
   V3   topology_violations returns nothing on every state
   Q3   from here too: reset 2 equals reset 1, and amr_freq 1 reads 0.025
   F4   reset 1's state is unchanged after the later resets
-  H2   run_script with a script of no steps returns no finding, one skipped
+  H2   run_script with a script of no steps returns no finding, no skipped
        check and a leaf block of 16 level-0 cells
 
 ``--mesh`` names one of three meshes of ``advection2d_dg_bridge``. The process
@@ -147,8 +147,8 @@ def main():
         check("P1", (info.ndim, info.nvar, info.max_level) == (2, 1, 3), "ndim_nvar_max_level",
               info.ndim, info.nvar, info.max_level)
         nothing_offered = (info.indicators, info.reductions, dict(info.ic_params), info.optional_verbs) == (
-            (), (), {}, frozenset())
-        check("P1", nothing_offered, "no_indicator_reduction_ic_parameter_or_optional_verb")
+            (), (), {}, frozenset({"dry_run"}))
+        check("P1", nothing_offered, "no_indicator_reduction_or_ic_parameter_and_dry_run_the_one_optional_verb")
         check("P1", int(reading("zero", backend._run)) == 0, "the_constructor's_start_is_epoch_0")
 
         # --- P2: no episode yet, and the verbs not built ---
@@ -228,8 +228,7 @@ def main():
         result = run_script(backend, script)
         line("record", "run_script_s", round(time.perf_counter() - begin, 4))
         check("H2", result.findings == (), "no_finding", list(result.findings))
-        check("H2", result.skipped == ("dry_run: not offered by this backend",), "one_skipped_check",
-              list(result.skipped))
+        check("H2", result.skipped == (), "no_skipped_check", list(result.skipped))
         check("H2", result.leaves == expected_leaves("base"), "a_leaf_block_of_16_level_0_cells", len(result.leaves))
         after = backend.get_state()
         check("H2", (after.mesh_epoch, after.amr_freq) == (4, 1), "the_harness_reset_once_at_amr_freq_1",

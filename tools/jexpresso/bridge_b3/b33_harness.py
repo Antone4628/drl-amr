@@ -16,12 +16,13 @@ of boundary, whose marks are legal here and whose pins are not this mesh's.
        file is the pinned one, and the planted script is found by three rules
        at step 2
   H4   run_scripts on the adapter returns no finding for any script
-  D1   every script's skipped checks are the one dry_run line
+  D1   no script has a skipped check: dry_run is offered since bridge roadmap
+       B4.2, and until then every script's one skip was the dry_run line
   F6   the factory is called once per script, with this mesh's grid, and
        mesh_epoch at each call is the resets and rounds made before it
   L4   each leaf text equals the mock's, its SHA-256 is the pinned one, the
        file written holds it, and harness.json lists the scripts with no
-       finding and the one skip
+       finding and no skip
   N1   the first script, run again after all the others, is clean with the
        same leaf text
   T1   the planted script is found on the adapter by the rules that find it
@@ -74,7 +75,8 @@ EPOCHS = {"periodic": (28, 32, 35), "walled": (6, 9, 12)}
 # The element count the planted script leaves.
 LAST_COUNT = {"periodic": 31, "walled": 22}
 PLANT_RULES = [(2, "counter.overshoot"), (2, "script.n_active"), (2, "script.departures")]
-SKIP = ("dry_run: not offered by this backend",)
+# Nothing is skipped: describe() lists dry_run since bridge roadmap B4.2.
+SKIP = ()
 
 
 def line(*parts):
@@ -222,7 +224,7 @@ def main():
             line("leaf", script.name, sha(item.leaves), len(item.leaves.splitlines()))
             check("H4", item.name == script.name and item.findings == (), script.name, "no_finding",
                   len(item.findings))
-            check("D1", item.skipped == SKIP, script.name, "the_one_dry_run_skip", list(item.skipped))
+            check("D1", item.skipped == SKIP, script.name, "nothing_skipped", list(item.skipped))
             check("L4", item.leaves == mock_leaves[script.name], script.name, "the_leaf_text_equals_the_mock's")
             check("L4", sha(item.leaves) == pins[script.name], script.name, "its_sha_256_is_the_pinned_one")
             written = out_dir / f"{script.name}.leaves.txt"
@@ -233,7 +235,7 @@ def main():
         entries = summary["scripts"]
         check("L4", [e["name"] for e in entries] == [s.name for s in mine], "harness.json", "lists_the_scripts")
         check("L4", all(e["findings"] == [] and e["skipped"] == list(SKIP) for e in entries), "harness.json",
-              "no_finding_and_the_one_skip")
+              "no_finding_and_no_skip")
         check("L4", (summary["rtol"], summary["replay_rule"]) == (1e-9, "unanimous"), "harness.json",
               "rtol_and_the_replay_rule", summary["rtol"], summary["replay_rule"])
         check("L4", len(list(out_dir.iterdir())) == len(mine) + 1, "the_out_directory", "a_file_per_script_and_one")
@@ -258,7 +260,7 @@ def main():
               rules(live))
         check("T1", live.findings[:2] == mock_plant.findings[:2], plant.name,
               "the_count_findings_read_as_the_mock's", list(live.findings[:2]))
-        check("T1", live.skipped == SKIP, plant.name, "the_one_dry_run_skip", list(live.skipped))
+        check("T1", live.skipped == SKIP, plant.name, "nothing_skipped", list(live.skipped))
         check("T1", body(live.leaves) == body(by_result[TWINS[args.mesh]].leaves), plant.name,
               "its_leaf_blocks_are_this_mesh's_corner_script's")
         check("T1", int(epoch_now()) == after_plant, plant.name, "mesh_epoch_after_it", int(epoch_now()))
