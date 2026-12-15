@@ -18,9 +18,9 @@
 # for their helpers. Every check here goes through `b31_check`, so one count
 # of failures serves the four files.
 #
-# No indicator is registered in production. This file registers two stand-ins
-# when it is included, after it has judged the empty registry, so a Python
-# host includes it before it builds its backend:
+# Production registers `modal` and `face_jump` (B5.2). This file registers two
+# stand-ins after them when it is included, after it has judged the production
+# registry, so a Python host includes it before it builds its backend:
 #
 #   standin_range     an element's largest nodal value less its smallest
 #   standin_absmean   the mean of an element's absolute nodal values
@@ -31,8 +31,9 @@
 #
 # The signals judged here (the B5 explanation file, B5.1, beat 1):
 #
-#   R1   the production registry is empty and `error_names()` returns no
-#        indicator and the two reductions; `register_indicator!` refuses an
+#   R1   the production registry holds `modal` and `face_jump`, in that order,
+#        and `error_names()` returns them and the two reductions;
+#        `register_indicator!` refuses an
 #        empty name, a name that is not text, a value that is not a function
 #        and a name already registered, and keeps the order registered
 #   C7   on arrays made by hand with three variables `per_variable` returns
