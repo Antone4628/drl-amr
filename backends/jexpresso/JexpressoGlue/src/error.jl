@@ -17,8 +17,10 @@
 # arguments. Every array returned from here is made for that call and never
 # written again, as in state.jl.
 #
-# This file names no solver internal and reads no run: its inputs are names
-# and arrays.
+# This file names no solver internal. The registry, the reductions and the
+# indicators' arithmetic read no run: their inputs are names and arrays. The
+# two registered indicators at its foot read the run they are handed, through
+# functions of internals.jl and loop.jl.
 
 "The reductions from the solution's variables to the returned columns, by name."
 const REDUCTIONS = ("scalar", "per_variable")
@@ -142,3 +144,265 @@ function reduce_errors(names, reduction::AbstractString, values::Array{Float64,4
     end
     return out
 end
+
+
+# --- The modal indicator's arithmetic, on arrays -------------------------------
+# An element's nodal values on the LGL lattice are a polynomial of degree N in
+# each direction, N = ngl - 1, and so a sum of products of Legendre
+# polynomials. The indicator is the L2 norm over the element of the terms with
+# max(k, l) = N: the solution less its projection onto degree N - 1 in each
+# direction. It carries the element's area and is divided by no norm of the
+# solution. A constant added to the solution does not change it.
+
+"""
+    legendre_values(N, x)
+
+The Legendre polynomials P_0 to P_N at `x`, by the three-term recurrence, as
+a fresh `Vector{Float64}`.
+"""
+function legendre_values(N::Integer, x::Real)
+    p = zeros(Float64, N + 1)
+    p[1] = 1.0
+    N >= 1 && (p[2] = x)
+    for k in 2:N
+        p[k + 1] = ((2k - 1) * x * p[k] - (k - 1) * p[k - 1]) / k
+    end
+    return p
+end
+
+"""
+    nodal_to_modal(nodes, weights)
+
+The matrix that takes nodal values at the LGL `nodes` to Legendre
+coefficients: row `k + 1` gives the coefficient of P_k. It is the inverse of
+the matrix of P_k at the nodes, in closed form: LGL quadrature with N + 1
+nodes is exact for every product P_k P_l but the last, whose discrete norm is
+2 / N where the others' is 2 / (2k + 1).
+
+Refused: fewer than two nodes, and weights that do not number the nodes.
+"""
+function nodal_to_modal(nodes::Vector{Float64}, weights::Vector{Float64})
+    N = length(nodes) - 1
+    N >= 1 || error("There are $(length(nodes)) nodes; a Legendre transform needs at least two.")
+    length(weights) == N + 1 || error("There are $(length(weights)) weights for $(N + 1) nodes.")
+    Vi = Matrix{Float64}(undef, N + 1, N + 1)
+    for i in 1:N + 1
+        p = legendre_values(N, nodes[i])
+        for k in 0:N
+            γ = k < N ? 2 / (2k + 1) : 2 / N
+            Vi[k + 1, i] = p[k + 1] * weights[i] / γ
+        end
+    end
+    return Vi
+end
+
+"""
+    check_lattice(name, values, n, nelem)
+
+Throw unless `values` is one variable's nodal values for `nelem` elements on
+a lattice of `n` nodes a side. `name` is the indicator's, for the message.
+"""
+function check_lattice(name::AbstractString, values::Array{Float64,3}, n::Integer, nelem::Integer)
+    (size(values, 2) == n && size(values, 3) == n) ||
+        error("The indicator \"$name\" was handed values on a lattice of $(size(values, 2)) by $(size(values, 3)) nodes; the solver's has $n nodes a side.")
+    size(values, 1) == nelem ||
+        error("The indicator \"$name\" was handed values for $(size(values, 1)) elements; the mesh has $nelem.")
+    return nothing
+end
+
+"""
+    modal_indicator(values, nodes, weights, hx, hy)
+
+For each element, the L2 norm over it of its solution's Legendre terms with
+max(k, l) = N, as a fresh `Vector{Float64}`. `values` is one variable's nodal
+values, `(nelem, ngl, ngl)`, the second index along x. `hx` and `hy` are the
+elements' extents. It reads no run, so it can be handed arrays made by hand.
+
+Refused: what `nodal_to_modal` and `check_lattice` refuse.
+"""
+function modal_indicator(values::Array{Float64,3}, nodes::Vector{Float64}, weights::Vector{Float64}, hx, hy)
+    N = length(nodes) - 1
+    Vi = nodal_to_modal(nodes, weights)
+    check_lattice("modal", values, N + 1, length(hx))
+    length(hy) == length(hx) || error("There are $(length(hx)) x extents and $(length(hy)) y extents.")
+    γ = Float64[2 / (2k + 1) for k in 0:N]
+    out = Vector{Float64}(undef, size(values, 1))
+    for e in axes(values, 1)
+        A = Vi * values[e, :, :] * transpose(Vi)
+        s = 0.0
+        for l in 0:N, k in 0:N
+            max(k, l) == N && (s += A[k + 1, l + 1]^2 * γ[k + 1] * γ[l + 1])
+        end
+        out[e] = sqrt(hx[e] * hy[e] / 4 * s)
+    end
+    return out
+end
+
+
+# --- The face-jump indicator's arithmetic, on arrays ---------------------------
+# For each element, the mean absolute jump of the solution over the part of
+# its boundary that has a neighbor, by LGL quadrature on each face. On a 2:1
+# face the jump is taken at each child half's nodes, against the parent's
+# trace evaluated there by the mortar's interpolation, as the flux pairs the
+# two. Each piece of a face adds the same integral to both of its elements. A
+# wall adds nothing and is left out of the length. A constant added to the
+# solution does not change it.
+
+"""
+    face_trace(values, e, lf)
+
+Element `e`'s nodal values on one of its sides, ascending along the side, as
+a fresh vector. `lf` is the solver's slice of the face lists: 1 for x-min, 2
+for x-max, 3 for y-min and 4 for y-max.
+
+Refused: a slice outside 1 to 4.
+"""
+function face_trace(values::Array{Float64,3}, e::Integer, lf::Integer)
+    n = size(values, 2)
+    return lf == 1 ? Float64[values[e, 1, k] for k in 1:n] :
+           lf == 2 ? Float64[values[e, n, k] for k in 1:n] :
+           lf == 3 ? Float64[values[e, k, 1] for k in 1:n] :
+           lf == 4 ? Float64[values[e, k, n] for k in 1:n] :
+           error("A face's slice is 1 to 4; this one is $lf.")
+end
+
+"The length of element `e`'s side on slice `lf`: its y extent on an x face, its x extent on a y face."
+side_length(hx, hy, e::Integer, lf::Integer) = lf <= 2 ? hy[e] : hx[e]
+
+"The integral of |a - b| over a side of length `s`, by LGL quadrature with `weights`."
+function jump_integral(a, b, weights, s)
+    total = 0.0
+    for k in eachindex(weights)
+        total += weights[k] * abs(a[k] - b[k])
+    end
+    return s / 2 * total
+end
+
+"""
+    face_jump_indicator(values, faces, mortars, interp, weights, hx, hy)
+
+For each element, its mean absolute jump over its interior boundary, as a
+fresh `Vector{Float64}`, 0 for an element with no neighbor. `values` is one
+variable's nodal values, `(nelem, ngl, ngl)`. `faces` is the conforming face
+list as five vectors: each face's two elements, each one's slice, and whether
+the second's trace is reversed. `mortars` is the 2:1 face list as five
+vectors, one entry per child half: the child, the parent, the half, and the
+child's and the parent's slice. `interp` is the mortar's interpolation,
+`(ngl, ngl, 2)`: `interp[:, :, half]` takes the parent's trace to the child
+half's nodes. `hx` and `hy` are the elements' extents. It reads no run, so
+it can be handed arrays made by hand.
+
+Refused: what `check_lattice` and `face_trace` refuse; an `interp` that is
+not `(ngl, ngl, 2)`; weights that do not number the nodes; and a half that
+is not 1 or 2.
+"""
+function face_jump_indicator(values::Array{Float64,3}, faces, mortars, interp::Array{Float64,3}, weights::Vector{Float64}, hx, hy)
+    n = length(weights)
+    check_lattice("face_jump", values, n, length(hx))
+    length(hy) == length(hx) || error("There are $(length(hx)) x extents and $(length(hy)) y extents.")
+    size(interp) == (n, n, 2) ||
+        error("The mortar's interp has size $(size(interp)); the indicator \"face_jump\" reads ($n, $n, 2).")
+    nelem = size(values, 1)
+    num = zeros(Float64, nelem)
+    len = zeros(Float64, nelem)
+    first, second, slice_first, slice_second, reversed = faces
+    for f in eachindex(first)
+        eL, eR = Int(first[f]), Int(second[f])
+        lfL, lfR = Int(slice_first[f]), Int(slice_second[f])
+        a = face_trace(values, eL, lfL)
+        b = face_trace(values, eR, lfR)
+        reversed[f] && reverse!(b)
+        s = side_length(hx, hy, eL, lfL)
+        part = jump_integral(a, b, weights, s)
+        num[eL] += part
+        num[eR] += part
+        len[eL] += s
+        len[eR] += s
+    end
+    child, parent, half, slice_child, slice_parent = mortars
+    for idx in eachindex(child)
+        c, p, h = Int(child[idx]), Int(parent[idx]), Int(half[idx])
+        (h == 1 || h == 2) || error("The 2:1 face entry $idx has half $h; a half is 1 or 2.")
+        lfc, lfp = Int(slice_child[idx]), Int(slice_parent[idx])
+        a = face_trace(values, c, lfc)
+        b = interp[:, :, h] * face_trace(values, p, lfp)
+        s = side_length(hx, hy, c, lfc)
+        part = jump_integral(a, b, weights, s)
+        num[c] += part
+        num[p] += part
+        len[c] += s
+        len[p] += s
+    end
+    return Float64[len[e] > 0 ? num[e] / len[e] : 0.0 for e in 1:nelem]
+end
+
+
+# --- The registered indicators, on a running case ------------------------------
+# Each fetches what its arithmetic needs from the run it is handed and calls
+# the function above. The nodes come from the run's own build, the weights
+# and the mortar's interpolation from the current problem's parameters, the
+# face lists and the corner coordinates from the mesh the run is on.
+
+"""
+    check_indicator_run(name, run)
+
+Throw unless `run` is a running case. `name` is the indicator's, for the
+message. A registered indicator is handed whatever the caller of
+`reduce_errors` gave as its context.
+"""
+function check_indicator_run(name::AbstractString, run)
+    run isa RunningCase ||
+        error("The indicator \"$name\" reads a running case, and it was handed a $(typeof(run)).")
+    return nothing
+end
+
+"""
+    element_spans(mesh)
+
+Each element's extent on x and on y, as two fresh vectors, from the corner
+nodes `mesh_corners` returns: the corner (ngl, 1) less the corner (1, 1) on
+x, and the corner (1, ngl) less the corner (1, 1) on y.
+"""
+function element_spans(mesh)
+    xs, ys = mesh_corners(mesh)
+    return xs[:, 2] .- xs[:, 1], ys[:, 3] .- ys[:, 1]
+end
+
+"""
+    modal_of_run(values, run)
+
+The indicator registered as `modal`: `modal_indicator` on the mesh `run` is
+on, with the solver's nodes and weights.
+
+Refused: a context that is not a running case, and what `modal_indicator`,
+`solver_nodes` and `solver_weights` refuse.
+"""
+function modal_of_run(values, run)
+    check_indicator_run("modal", run)
+    hx, hy = element_spans(run_mesh(run))
+    return modal_indicator(values, solver_nodes(run.built.sem), solver_weights(run.prob.p), hx, hy)
+end
+
+"""
+    face_jump_of_run(values, run)
+
+The indicator registered as `face_jump`: `face_jump_indicator` on the mesh
+`run` is on, with the solver's own face lists, paired as its flux pairs
+them, and the mortar's interpolation.
+
+Refused: a context that is not a running case, and what
+`face_jump_indicator`, `solver_interp` and `solver_weights` refuse.
+"""
+function face_jump_of_run(values, run)
+    check_indicator_run("face_jump", run)
+    mesh = run_mesh(run)
+    params = run.prob.p
+    hx, hy = element_spans(mesh)
+    faces = (mesh_conforming_faces(mesh)..., mesh_face_reversals(mesh))
+    return face_jump_indicator(values, faces, mesh_mortar_faces(mesh),
+                               solver_interp(params), solver_weights(params), hx, hy)
+end
+
+# The glue's own indicators, in the order `describe()` lists them.
+register_indicator!("modal", modal_of_run)
+register_indicator!("face_jump", face_jump_of_run)

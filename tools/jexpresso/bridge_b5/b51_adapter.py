@@ -72,6 +72,8 @@ RECORDED = ("OPENBLAS_NUM_THREADS", "PYTHON_JULIACALL_HANDLE_SIGNALS", "JEXPRESS
 # B3.1's fixed point, as fractions of the domain.
 POINT = (0.26, 0.26)
 NAMES = ("standin_range", "standin_absmean")
+# The glue's own indicators, registered when it is loaded (B5.2).
+PRODUCTION = ("modal", "face_jump")
 REDUCTIONS = ("scalar", "per_variable")
 # The elements each refining round leaves unchanged: the control's.
 UNCHANGED = {"refine1": 15, "refine2": 15, "refine3": 27}
@@ -233,7 +235,8 @@ def main():
 
         # --- D6: what describe() lists ---
         info = backend.describe()
-        check("D6", isinstance(backend, SolverBackend) and info.indicators == NAMES and info.reductions == REDUCTIONS,
+        listed = info.indicators == PRODUCTION + NAMES and info.reductions == REDUCTIONS
+        check("D6", isinstance(backend, SolverBackend) and listed,
               "describe_lists_the_two_stand_ins_and_the_two_reductions", info.indicators, info.reductions)
         check("D6", all(type(name) is str for name in info.indicators + info.reductions), "every_name_is_a_str")
         check("D6", calls["error_names"] == 1, "the_constructor_made_one_call_of_error_names", calls["error_names"])
@@ -346,7 +349,7 @@ def main():
         before = dict(calls)
         answer = raised(lambda: backend.compute_error(["standin_range", "nope"], "scalar"))
         check("P10", answer == "ValueError: indicators: unknown names ['nope'], expected names from "
-              "['standin_range', 'standin_absmean']", "an_unknown_name", answer)
+              "['modal', 'face_jump', 'standin_range', 'standin_absmean']", "an_unknown_name", answer)
         answer = raised(lambda: backend.compute_error(NAMES, "mean"))
         check("P10", answer == "ValueError: reduction: 'mean', expected one of ['scalar', 'per_variable']",
               "an_unknown_reduction", answer)
@@ -360,7 +363,7 @@ def main():
         answer = raised(lambda: backend.compute_error(["plant_counter"], "scalar"))
         check("P10", answer.startswith("ValueError: indicators: unknown names ['plant_counter']") and
               dict(calls) == before, "a_name_registered_after_the_backend_was_built_is_refused", answer)
-        check("P10", backend.describe().indicators == NAMES, "and_describe_still_lists_the_two_stand_ins")
+        check("P10", backend.describe().indicators == PRODUCTION + NAMES, "and_describe_still_lists_the_two_stand_ins")
 
         # --- W5: the harness's scripts, with a reading before every round ---
         beside = Beside(backend)

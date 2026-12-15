@@ -10,7 +10,7 @@ The Julia reporter prints the ``state`` lines and judges R4 at four readings
 with the plain-Julia process's. This script judges the signals that live here:
 
   P1   the backend is a SolverBackend, and describe() before any reset is
-       ndim 2, nvar 1, max_level 3, no indicator, the two reductions and
+       ndim 2, nvar 1, max_level 3, the two indicators, the two reductions and
        dry_run the one optional verb offered
   P2   get_state and compute_error before the first reset raise RuntimeError,
        and each of the three verbs not built raises NotImplementedError
@@ -148,8 +148,8 @@ def main():
         check("P1", (info.ndim, info.nvar, info.max_level) == (2, 1, 3), "ndim_nvar_max_level",
               info.ndim, info.nvar, info.max_level)
         nothing_offered = (info.indicators, info.reductions, dict(info.ic_params), info.optional_verbs) == (
-            (), ("scalar", "per_variable"), {}, frozenset({"dry_run"}))
-        check("P1", nothing_offered, "no_indicator_or_ic_parameter_two_reductions_and_dry_run_the_one_optional_verb")
+            ("modal", "face_jump"), ("scalar", "per_variable"), {}, frozenset({"dry_run"}))
+        check("P1", nothing_offered, "two_indicators_no_ic_parameter_two_reductions_and_dry_run_the_one_optional_verb")
         check("P1", int(reading("zero", backend._run)) == 0, "the_constructor's_start_is_epoch_0")
 
         # --- P2: no episode yet, and the verbs not built ---

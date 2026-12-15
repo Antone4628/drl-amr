@@ -17,6 +17,8 @@
 # and the destroy of the forest it returns, for the contract's dry run
 # (B4.1). Repeated and not reached: the layout of the solution vector, read
 # element by element for the contract's indicators (B5.1).
+# Read for the indicators themselves (B5.2): the LGL nodes and weights, the
+# mortar's interpolation and the conforming faces' reversal flags.
 
 "The root directory of the Jexpresso source this process loaded."
 jexpresso_root() = pkgdir(Jexpresso)
@@ -571,6 +573,52 @@ function gather_values(u, connijk, npoin::Int, nelem::Int, ngl::Int, nvar::Int)
     end
     return values
 end
+
+# --- The basis and the mortar's interpolation, read for the contract's indicators --
+# `sem_setup` returns the LGL nodes as `ξ` and the weights as `ω`
+# (src/kernel/infrastructure/sem_setup.jl, its two returns). The parameters
+# carry the weights and not the nodes (params_setup.jl, the tuple of a run
+# with no Laguerre elements), so the nodes are read from a build's named
+# tuple. They follow the polynomial order alone, so one build's nodes serve
+# every mesh of its run. `interp` is `build_projection_1d`'s
+# (src/kernel/Adaptivity/Projection.jl lines 215 to 256): `interp[b, a, h]`
+# evaluates a parent's trace at node `b` of child half `h`, and half 1 is the
+# upper half of the parent's side, the half `dg_ncf_half` holds. The arrays
+# are the solver's: the caller reads them and writes nothing.
+
+"The LGL nodes on [-1, 1], from a build's named tuple. Refused: nodes that are not a `Vector{Float64}`."
+function solver_nodes(sem)
+    nodes = sem.ξ
+    nodes isa Vector{Float64} ||
+        error("The solver's nodes are a $(typeof(nodes)); JexpressoGlue's indicators read a Vector{Float64}.")
+    return nodes
+end
+
+"The LGL weights, from a problem's parameters. Refused: weights that are not a `Vector{Float64}`."
+function solver_weights(params)
+    weights = params.ω
+    weights isa Vector{Float64} ||
+        error("The solver's weights are a $(typeof(weights)); JexpressoGlue's indicators read a Vector{Float64}.")
+    return weights
+end
+
+"The mortar's interpolation, `(ngl, ngl, 2)`, from a problem's parameters. Refused: anything but an `Array{Float64,3}`."
+function solver_interp(params)
+    interp = params.interp
+    interp isa Array{Float64,3} ||
+        error("The mortar's interp is a $(typeof(interp)); JexpressoGlue's indicators read an Array{Float64,3}.")
+    return interp
+end
+
+"""
+    mesh_face_reversals(mesh)
+
+For each conforming face, whether its second element's trace runs against
+the first's: the solver's `dg_face_revR`, which the flux reads beside the
+four vectors of `mesh_conforming_faces`
+(`src/kernel/operators/dg_fluxes.jl` line 170).
+"""
+mesh_face_reversals(mesh) = mesh.dg_face_revR
 
 # --- The forest of a run's model, read for the contract's families ---------------
 # The model is GridapP4est's `OctreeDistributedDiscreteModel`, a mutable struct

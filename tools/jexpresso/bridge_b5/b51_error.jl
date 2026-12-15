@@ -85,6 +85,8 @@ ENV["B41_CASES"] = B51_CASES
 include(joinpath(@__DIR__, "..", "bridge_b4", "b41_dry_run.jl"))
 
 const B51_NAMES = ["standin_range", "standin_absmean"]
+# The glue's own indicators, registered when it is loaded (B5.2).
+const B51_PRODUCTION = ["modal", "face_jump"]
 const B51_LABELS = ("base16", "refine1", "refine2", "refine3", "hold")
 # The elements each refining round leaves unchanged: the control's.
 const B51_UNCHANGED = Dict("refine1" => 15, "refine2" => 15, "refine3" => 27)
@@ -142,24 +144,25 @@ b51_aux(run) = b31_hash(run.prob.p.uaux)
 "R1, for both hosts, once, when the file is included. It registers the two stand-ins."
 function b51_check_registry()
     names, reductions = B31_G.error_names()
-    b31_check("R1", isempty(B31_G.INDICATORS) && B31_G.indicator_names() == String[],
-              "the_production_registry_is_empty", length(B31_G.INDICATORS))
-    b31_check("R1", names isa Vector{String} && isempty(names) && reductions isa Vector{String} &&
-                    reductions == ["scalar", "per_variable"], "error_names_lists_no_indicator_and_the_two_reductions",
+    b31_check("R1", length(B31_G.INDICATORS) == 2 && B31_G.indicator_names() == B51_PRODUCTION,
+              "the_production_registry_holds_the_glue's_two", length(B31_G.INDICATORS))
+    b31_check("R1", names isa Vector{String} && names == B51_PRODUCTION && reductions isa Vector{String} &&
+                    reductions == ["scalar", "per_variable"], "error_names_lists_the_glue's_two_and_the_two_reductions",
               repr(names), repr(reductions))
     b31_refused("R1", "an_empty_name", () -> B31_G.register_indicator!("", b51_range), "a text that is not empty")
     b31_refused("R1", "a_name_that_is_not_text", () -> B31_G.register_indicator!(5, b51_range),
                 "a text that is not empty")
     b31_refused("R1", "a_value_that_is_not_a_function", () -> B31_G.register_indicator!("x", 3), "not a function")
-    b31_check("R1", isempty(B31_G.INDICATORS), "a_refused_registration_registers_nothing", length(B31_G.INDICATORS))
+    b31_check("R1", length(B31_G.INDICATORS) == 2, "a_refused_registration_registers_nothing", length(B31_G.INDICATORS))
     B31_G.register_indicator!("standin_range", b51_range)
     B31_G.register_indicator!("standin_absmean", b51_absmean)
-    b31_check("R1", B31_G.indicator_names() == B51_NAMES, "the_names_are_in_the_order_registered",
+    listed = vcat(B51_PRODUCTION, B51_NAMES)
+    b31_check("R1", B31_G.indicator_names() == listed, "the_names_are_in_the_order_registered",
               repr(B31_G.indicator_names()))
     b31_refused("R1", "a_name_already_registered", () -> B31_G.register_indicator!("standin_range", b51_absmean),
                 "already registered under the name \"standin_range\"")
     push!(B31_G.error_names()[1], "written")
-    b31_check("R1", B31_G.indicator_names() == B51_NAMES && B31_G.error_names()[1] == B51_NAMES,
+    b31_check("R1", B31_G.indicator_names() == listed && B31_G.error_names()[1] == listed,
               "a_returned_list_is_fresh_and_writing_it_changes_nothing")
     return nothing
 end
