@@ -9,6 +9,7 @@
 #         "run" integrates to tend and reports the rung's quantities.
 #   case: a directory under problems/ShallowWater/ of the Jexpresso clone.
 #   outdir: the run's :output_dir (nothing is written with :outformat "none").
+# SWE_H1_ROOT, if set, names the Jexpresso tree to run in (default: the agent's clone).
 #
 # The case's own :gmsh_filename is used, relative to the clone.
 
@@ -18,7 +19,7 @@ const MODE    = ARGS[1]
 const CASE    = ARGS[2]
 const TEND    = parse(Float64, ARGS[3])
 const OUTDIR  = ARGS[4]
-const ROOT    = "/Users/antonechacartegui/projects/drl-amr-agent/Jexpresso"
+const ROOT    = get(ENV, "SWE_H1_ROOT", "/Users/antonechacartegui/projects/drl-amr-agent/Jexpresso")
 const CASEDIR = joinpath(ROOT, "problems", "ShallowWater", CASE)
 
 # The case's constants, as his initialize.jl states them (lines 1-4).
