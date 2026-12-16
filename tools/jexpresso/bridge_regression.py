@@ -30,7 +30,8 @@ sleep on AC power with the lid open, and does nothing for a closed lid.
 
 An item adds its own rows to `table()` and its comparisons to `comparisons()`
 in the commit that builds it. The commands are those of the run recipes
-(§8.36 and §8.37 in JEXPRESSO_RUN_RECIPES_BRIDGE_B5.md), row for row.
+(§8.36 and §8.37 in JEXPRESSO_RUN_RECIPES_BRIDGE_B5.md), row for row, with
+the items since: B6.1's control and four processes (the group b61).
 """
 
 from __future__ import annotations
@@ -53,7 +54,7 @@ C = HOME / "projects/Jexpresso"
 J = HOME / ".julia/juliaup/julia-1.11.9+0.aarch64.apple.darwin14/Julia-1.11.app/Contents/Resources/julia/bin/julia"
 TOOLS = D / "tools/jexpresso"
 E = TOOLS / "juliacall_env"
-Q, P2, P3, P4, P5 = (TOOLS / f"bridge_b{n}" for n in (1, 2, 3, 4, 5))
+Q, P2, P3, P4, P5, P6 = (TOOLS / f"bridge_b{n}" for n in (1, 2, 3, 4, 5, 6))
 G = D / "backends/jexpresso"
 M = HOME / "projects/JexpressoMeshes/meshes"
 K = TOOLS / "cases"
@@ -69,6 +70,7 @@ V41 = EV / "2026-12-13_b41_dry_run"
 V51 = EV / "2026-12-14_b51_compute_error"
 V52 = EV / "2026-12-15_b52_indicators"
 V53 = EV / "2026-12-15_b53_checks"
+V61 = EV / "2026-12-16_b61_advance"
 COMPILED = HOME / ".julia/compiled/v1.11/Jexpresso"
 PIN_PAIR = "0w0vX_BBDxZ"
 LP = f"@:{E}:{G}:@stdlib"
@@ -103,6 +105,7 @@ CTL52 = (
     r"^(check|record|fact|basis|solver|census|value|numpy|closed|noise|peak|touch|lengths|round|kept|hold|time"
     r"|refused|sequence_done|exit)|ERROR|signal"
 )
+CTL61 = r"^(expect|fact|solve|read|kept|loop|round|record|result|refused|sequence_done|exit)|ERROR|signal"
 CHECKPOINT = (
     f"shasum -a 256 {C}/Project.toml {C}/Manifest.toml {C}/LocalPreferences.toml; "
     f"git -C {C} rev-parse --short=9 HEAD; git -C {C} status --short; "
@@ -239,6 +242,14 @@ def table() -> list[Row]:
     for mesh in meshes:
         env = (("B53_MESH", mesh), ("B53_CASES", str(K)), ("B53_CONTROL", str(controls52[mesh])))
         rows.append(jl(f"b53_chk_{mesh}", "b53", P5 / "b53_checks.jl", env, after=("b53_ctl",), checks=49))
+    for mesh, counts in (("periodic", (53, 58)), ("walled", (45, 50))):
+        control = f"b61_ctl_{mesh}"
+        rows.append(py(control, "b61", P6 / "b61_controls.py", ("--mesh", mesh, "--cases", K), host="ctl", lines=CTL61))
+        pinned = f"{{lines:{control}}}"
+        env = (("B61_MESH", mesh), ("B61_CASES", str(K)), ("B61_CONTROL", pinned))
+        rows.append(jl(f"b61_jl_{mesh}", "b61", P6 / "b61_step.jl", env, after=(control,), checks=counts[0]))
+        args = ("--mesh", mesh, "--julia-file", P6 / "b61_step.jl", "--cases", K, "--control", pinned)
+        rows.append(py(f"b61_py_{mesh}", "b61", P6 / "b61_adapter.py", args, after=(control,), checks=counts[1]))
     lint = ["backends/jexpresso", "tests/jexpresso", "tools/jexpresso/bridge_regression.py"]
     lint += sorted(f"tools/jexpresso/{p.name}" for p in TOOLS.glob("bridge_b[2-9]") if p.is_dir())
     rows += [
@@ -280,6 +291,13 @@ def comparisons() -> tuple[list[Compare], list[Leaves]]:
             Compare(f"b52_jl_{mesh}", ("error",), V52 / f"{jn}_error_julia_{mesh}.txt"),
             Compare(f"b52_py_{mesh}", ("error",), V52 / f"{pn}_adapter_{mesh}.txt"),
         ]
+    control61 = ("expect", "loop", "read", "round", "kept")
+    for jn, pn, cn, mesh in ((50, 54, 20, "periodic"), (51, 55, 21, "walled")):
+        out += [
+            Compare(f"b61_ctl_{mesh}", control61, V61 / f"{cn}_ctl_{mesh}_lines.txt"),
+            Compare(f"b61_jl_{mesh}", ("interval", "reading"), V61 / f"{jn}_step_julia_{mesh}.txt"),
+            Compare(f"b61_py_{mesh}", ("interval", "reading"), V61 / f"{pn}_adapter_{mesh}.txt"),
+        ]
     sums = V33 / "57_leaf_sums.txt"
     leaves = [
         Leaves("leaf_sums", ("b33_periodic", "b33_walled"), ("r_harness_periodic", "r_harness_walled"), sums),
@@ -296,7 +314,9 @@ FILE_GROUPS = {
     "report.jl": ("b32", "b34"),
     "error.jl": ("b51", "b52", "b53"),
 }
-VERB_GROUPS = {"reset": "b24", "apply_marks": "b31", "dry_run": "b41", "compute_error": "b51"}
+VERB_GROUPS = {
+    "reset": "b24", "apply_marks": "b31", "dry_run": "b41", "compute_error": "b51", "step_interval": "b61",
+}
 WHOLE_ONLY = ("loop.jl", "verified.jl")
 ADAPTER = ("backend.py", "session.py")
 SCOPED_ALWAYS = ("b11", "b42h", "replay", "internals", "tests", "ruff", "checkpoint")

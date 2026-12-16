@@ -61,7 +61,7 @@ def strip_mesh(epoch: int) -> types.SimpleNamespace:
 
 
 class DryGlue:
-    """The glue's ten functions: dry_run predicts three more elements per REFINE mark and moves nothing."""
+    """The glue's eleven functions: dry_run predicts three more elements per REFINE mark and moves nothing."""
 
     def __init__(self) -> None:
         self.calls: list[str] = []
@@ -121,6 +121,9 @@ class DryGlue:
 
     def compute_error(self, run, names, reduction):
         return [np.zeros((N, 1)) for _ in names]
+
+    def step_interval(self, run):
+        return types.SimpleNamespace(time=0.5, n_substeps=20, dt=0.025)
 
     def handles(self) -> dict:
         return {name: getattr(self, name) for name in session.GLUE_NAMES}

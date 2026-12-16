@@ -236,28 +236,32 @@ the reduction over ranks is the maximum itself.
 """
 solver_step(inputs::Dict, mesh) = Float32(inputs[:Δt] / (2.0^(maximum(mesh.ad_lvl; init=0))))
 
-"The first solve's stop times: `TimeIntegrators.jl` lines 249 to 251."
-solver_first_tstops(inputs::Dict) = sort(unique(vcat(
-    collect(Float64, inputs[:diagnostics_at_times]), collect(Float64, inputs[:statistics_time]))))
-
 """
-The first segment's `solve`: `TimeIntegrators.jl` lines 773 to 784. Its
-instability check is the one-rank form of the solver's own (lines 731 to 771).
+A segment's `solve`, one form for every segment: the later segments' call
+(`TimeIntegrators.jl` lines 813 to 818) with the first segment's check for a
+state that is not finite, in its one-rank form (lines 731 to 771). The first
+segment's own call (lines 773 to 784) also passes a `saveat` range over the
+whole run and its stop times sorted. Neither changes the state a segment ends
+on: bridge B6.1's control read one final state from both calls, bit for bit,
+on every problem it posed.
 """
-function solver_solve_first(prob, inputs::Dict, dt, callback)
+function solver_solve(prob, inputs::Dict, dt, callback)
     unstable(dt_, u_, p_, t_) = !all(isfinite, u_)
     return Base.invokelatest(Jexpresso.solve, prob, inputs[:ode_solver];
-        dt=dt, callback=callback, tstops=solver_first_tstops(inputs),
+        dt=Float32(dt), callback=callback, tstops=inputs[:diagnostics_at_times],
         save_everystep=false, adaptive=inputs[:ode_adaptive_solver],
-        unstable_check=unstable,
-        saveat=range(inputs[:tinit], inputs[:tend], length=inputs[:ndiagnostics_outputs]))
+        unstable_check=unstable, saveat=[])
 end
 
-"A later segment's `solve`: `TimeIntegrators.jl` lines 813 to 818."
-solver_solve_next(prob, inputs::Dict, dt, callback) =
-    Base.invokelatest(Jexpresso.solve, prob, inputs[:ode_solver];
-        dt=Float32(dt), callback=callback, tstops=inputs[:diagnostics_at_times],
-        save_everystep=false, adaptive=inputs[:ode_adaptive_solver], saveat=[])
+"The steps a solve took: the integrator's own count of accepted steps."
+solver_steps(solution) = Int(solution.stats.naccept)
+
+"""
+A later segment's problem over `span`, on parameters that exist already:
+`solver_next_problem` with a span of its own. Nothing the right-hand side
+reads depends on the span the parameters were built with.
+"""
+solver_pose(u, params, span) = Base.invokelatest(Jexpresso.ODEProblem, Jexpresso.rhs!, u, span, params)
 
 "Copy the solution vector into the node-by-variable array: `Projection.jl` line 3125."
 solver_u2uaux!(params, u) = Base.invokelatest(

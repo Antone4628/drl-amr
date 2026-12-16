@@ -63,7 +63,7 @@ def base_mesh(epoch: int, amr_freq: int) -> types.SimpleNamespace:
 
 
 class FakeGlue:
-    """The glue's ten functions, counting the epoch as verbs.jl does."""
+    """The glue's eleven functions, counting the epoch as verbs.jl does."""
 
     def __init__(self, deck_freq: int = 20) -> None:
         self.calls: list[tuple] = []
@@ -126,6 +126,9 @@ class FakeGlue:
     def compute_error(self, run, names, reduction):
         self.calls.append(("compute_error", run, list(names), reduction))
         return [np.zeros((NX * NY, 1)) for _ in names]
+
+    def step_interval(self, run):
+        return types.SimpleNamespace(time=0.5, n_substeps=20, dt=0.025)
 
     def handles(self) -> dict:
         return {name: getattr(self, name) for name in session.GLUE_NAMES}
@@ -334,10 +337,10 @@ def test_arrays_names_every_array_field_of_the_state():
 
 # --- session: the refusals that need no Julia ---------------------------------------
 
-def test_glue_names_are_the_ten_the_backend_calls():
+def test_glue_names_are_the_eleven_the_backend_calls():
     assert session.GLUE_NAMES == (
         "load_case", "build_mesh", "start_run", "reset_run", "mesh_state", "apply_marks", "adapt_report", "dry_run",
-        "error_names", "compute_error",
+        "error_names", "compute_error", "step_interval",
     )
 
 

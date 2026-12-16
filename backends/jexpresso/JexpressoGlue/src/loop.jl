@@ -12,10 +12,12 @@
 # The loop follows the solver's wherever a departure could change what a run
 # writes, and the replay regression (bridge roadmap B1.4,
 # `replay_regression.py`) holds it to that: a run through this file writes the
-# files a native run writes, byte for byte. Two departures are deliberate and
-# stand: the integrator warm-up inside `time_loop!` is not repeated, and the
-# output callback is the only callback registered. Run the regression after
-# any change to this file and after every rebase of the solver.
+# files a native run writes, byte for byte. Three departures are deliberate and
+# stand: the integrator warm-up inside `time_loop!` is not repeated, the
+# output callback is the only callback registered, and every segment is solved
+# by one call, where `time_loop!` has one for the first segment and another
+# for the rest (bridge roadmap B6.1). Run the regression after any change to
+# this file and after every rebase of the solver.
 #
 # This file names no solver internal: every reach is a function of
 # internals.jl.
@@ -187,13 +189,14 @@ finished(run::RunningCase) = run.time >= run_inputs(run)[:tend]
     advance!(run)
 
 Run one segment, the problem's own time span, and return the solution
-object. The first segment is solved as `time_loop!` solves it (lines 773 to
-784) and every later one as its loop does (lines 813 to 818); the step
-follows the finest level present. Afterward `run.u` is the segment's last
-state and `run.time` its last time.
+object. Every segment is solved by `solver_solve`, the call `time_loop!`
+makes for its later segments (lines 813 to 818) with a check for a state
+that is not finite; the step follows the finest level present. Afterward
+`run.u` is the segment's last state and `run.time` its last time.
 
 Refused: a run that is finished, and a problem that does not start at the
-run's time, which is a second `advance!` with no `adapt!` between.
+run's time, which is a second `advance!` with neither an `adapt!` nor a
+`repose!` between.
 """
 function advance!(run::RunningCase)
     check_current(run)
@@ -203,9 +206,7 @@ function advance!(run::RunningCase)
     inputs = run_inputs(run)
     dt = solver_step(inputs, run_mesh(run))
     push!(run.steps, dt)
-    solution = run.segments == 0 ?
-        solver_solve_first(run.prob, inputs, dt, run.callback) :
-        solver_solve_next(run.prob, inputs, dt, run.callback)
+    solution = solver_solve(run.prob, inputs, dt, run.callback)
     run.u = solution.u[end]
     run.time = Float64(solution.t[end])
     run.segments += 1
@@ -268,6 +269,28 @@ function adapt!(run::RunningCase, flags)
     run.partitioned_model = partitioned_model
     run.u = u
     run.adapts += 1
+    return run
+end
+
+"""
+    repose!(run)
+
+Pose the next segment on the mesh the run is on, with no rebuild: a
+later-style problem over one remesh interval from the run's time, on the
+parameters and the solution the run holds. It is the last thing `adapt!`
+does, without the adapt, and it makes a second `advance!` possible with no
+round between. No mesh is built, no adapt is counted and time does not
+advance. The parameters keep the span they were built with, which nothing
+in a solve reads.
+
+An advance from a reposed problem ends on the bits an advance after a round
+of all HOLD ends on (bridge B6.1's control, levels 0 to 3).
+"""
+function repose!(run::RunningCase)
+    check_current(run)
+    inputs = run_inputs(run)
+    span = [run.time, run.time + inputs[:amr_freq] * inputs[:Δt]]
+    run.prob = solver_pose(run.u, run.prob.p, span)
     return run
 end
 

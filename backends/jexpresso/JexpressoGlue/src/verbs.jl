@@ -1,8 +1,9 @@
 # The contract's verbs on the Julia side, as far as the bridge has built
 # them: a reset onto the base mesh (bridge roadmap B2.4), one round of marks
 # applied to the mesh (B3.1; the solver contract v2, sections 5.2, 5.3 and
-# 6.2), the same round predicted with no mesh built (B4.1; section 6.2) and
-# the error indicators computed by name (B5.1; section 6.2).
+# 6.2), the same round predicted with no mesh built (B4.1; section 6.2), the
+# error indicators computed by name (B5.1; section 6.2) and one remesh
+# interval advanced (B6.1; section 6.2).
 #
 # A verb is what raises the contract's `mesh_epoch`. The loop's own functions
 # (`start_run`, `advance!`, `adapt!`, `replay!`) never do, so a run driven
@@ -269,4 +270,43 @@ function compute_error(run::RunningCase, names, reduction)
     nvar = solver_nvar(run.prob.p)
     values = solution_values(run.u, run_mesh(run), nvar)
     return reduce_errors(names, String(reduction), values, run; scalar_variable=nvar == 1 ? 1 : nothing)
+end
+
+"""
+What `step_interval` returns: the time the run reached, the steps the solver
+took over the interval and the step it was handed. It is built by keyword.
+"""
+Base.@kwdef struct IntervalRecord
+    time::Float64
+    n_substeps::Int
+    dt::Float64
+end
+
+"""
+    step_interval(run)
+
+Advance the run by exactly one remesh interval, `amr_freq` base steps of
+time, on the mesh it is on, and return an `IntervalRecord`. The step follows
+the finest level present, so the count of steps changes with the mesh while
+the interval does not. The count is the integrator's own.
+
+When the problem the run holds does not start at the run's time, which is an
+interval with no round since the last one, the problem is posed again on the
+same mesh (`repose!`) before the advance. After a round the problem that
+`adapt!` posed is advanced as it is.
+
+`mesh_epoch` does not move and no adapt is counted. Nothing is accumulated
+over the interval and no mass is returned: those are later items of the
+bridge roadmap's B6.
+
+Refused, with nothing changed: a replaced or a broken run, and a run that
+has reached the deck's end time. A solve that throws, or that stops on a
+state that is not finite, is not handled here.
+"""
+function step_interval(run::RunningCase)
+    check_current(run)
+    finished(run) && error("The run has reached the deck's end time, $(run.time).")
+    run.prob.tspan[1] == run.time || repose!(run)
+    solution = advance!(run)
+    return IntervalRecord(time=run.time, n_substeps=solver_steps(solution), dt=Float64(run.steps[end]))
 end

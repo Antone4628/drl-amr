@@ -8,7 +8,9 @@ marks (B3.1) and returns the new state with its AdaptReport (B3.2), dry_run,
 which predicts that round with no mesh built (B4.1) and which describe()
 lists as an optional verb (B4.2), and compute_error, which returns the glue's
 registered indicators by name under one of its two reductions (B5.1). The
-other three raise NotImplementedError until their phases build them.
+other three raise NotImplementedError until their phases build them. One
+remesh interval is advanced by the private _advance (B6.1): the public
+step_interval returns a whole IntervalReport and waits for its mass (B6.3).
 
 The backend never imports juliacall. An entry script starts Julia and fetches
 the glue's functions (backends/jexpresso/session.py) and hands them in, so a
@@ -307,6 +309,26 @@ class JexpressoBackend:
             view.flags.writeable = False
             out[name] = view
         return out
+
+    # --- The advance -----------------------------------------------------------
+
+    def _advance(self) -> tuple[float, int]:
+        """Advance exactly one remesh interval and return the time and the step count.
+
+        The two fields of the contract's IntervalReport that bridge roadmap
+        B6.1 builds. The public step_interval returns the whole report and
+        stays unbuilt until the report's mass exists (B6.3), as _adapt stood
+        in for apply_marks before the AdaptReport existed. The mesh does not
+        change and mesh_epoch does not rise. An interval with no round since
+        the last one is legal: the glue poses its problem again.
+
+        Raises:
+            RuntimeError: If no episode has begun.
+        """
+        if not self._episode:
+            raise RuntimeError("no episode: call reset first")
+        record = self._glue["step_interval"](self._run)
+        return float(record.time), int(record.n_substeps)
 
     # --- Verbs not built yet -------------------------------------------------
 
