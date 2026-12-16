@@ -14,10 +14,12 @@
 # `replay_regression.py`) holds it to that: a run through this file writes the
 # files a native run writes, byte for byte. Three departures are deliberate and
 # stand: the integrator warm-up inside `time_loop!` is not repeated, the
-# output callback is the only callback registered, and every segment is solved
-# by one call, where `time_loop!` has one for the first segment and another
-# for the rest (bridge roadmap B6.1). Run the regression after any change to
-# this file and after every rebase of the solver.
+# output callback is the only callback of `time_loop!` that is repeated, and
+# every segment is solved by one call, where `time_loop!` has one for the
+# first segment and another for the rest (bridge roadmap B6.1). A verb may
+# hand `advance!` a sampler of the glue's own, which runs beside the output
+# callback and changes no state (bridge roadmap B6.2). Run the regression
+# after any change to this file and after every rebase of the solver.
 #
 # This file names no solver internal: every reach is a function of
 # internals.jl.
@@ -186,7 +188,7 @@ end
 finished(run::RunningCase) = run.time >= run_inputs(run)[:tend]
 
 """
-    advance!(run)
+    advance!(run; sampler=nothing)
 
 Run one segment, the problem's own time span, and return the solution
 object. Every segment is solved by `solver_solve`, the call `time_loop!`
@@ -194,11 +196,17 @@ makes for its later segments (lines 813 to 818) with a check for a state
 that is not finite; the step follows the finest level present. Afterward
 `run.u` is the segment's last state and `run.time` its last time.
 
+`sampler` is a callback of the glue's own (`solver_sampling_callback`) or
+nothing. With one, the segment is solved with the output callback and the
+sampler in one set. With none it is solved with the output callback alone,
+which is the call the replay makes. During the solve `run.u` and `run.time`
+are still the segment's start.
+
 Refused: a run that is finished, and a problem that does not start at the
 run's time, which is a second `advance!` with neither an `adapt!` nor a
 `repose!` between.
 """
-function advance!(run::RunningCase)
+function advance!(run::RunningCase; sampler=nothing)
     check_current(run)
     finished(run) && error("The run has reached the deck's end time, $(run.time).")
     run.prob.tspan[1] == run.time ||
@@ -206,7 +214,8 @@ function advance!(run::RunningCase)
     inputs = run_inputs(run)
     dt = solver_step(inputs, run_mesh(run))
     push!(run.steps, dt)
-    solution = solver_solve(run.prob, inputs, dt, run.callback)
+    callback = sampler === nothing ? run.callback : solver_join_callbacks(run.callback, sampler)
+    solution = solver_solve(run.prob, inputs, dt, callback)
     run.u = solution.u[end]
     run.time = Float64(solution.t[end])
     run.segments += 1

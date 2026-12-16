@@ -3,7 +3,8 @@
 # applied to the mesh (B3.1; the solver contract v2, sections 5.2, 5.3 and
 # 6.2), the same round predicted with no mesh built (B4.1; section 6.2), the
 # error indicators computed by name (B5.1; section 6.2) and one remesh
-# interval advanced (B6.1; section 6.2).
+# interval advanced (B6.1; section 6.2), with the named indicators' maxima
+# over it (B6.2).
 #
 # A verb is what raises the contract's `mesh_epoch`. The loop's own functions
 # (`start_run`, `advance!`, `adapt!`, `replay!`) never do, so a run driven
@@ -274,15 +275,48 @@ end
 
 """
 What `step_interval` returns: the time the run reached, the steps the solver
-took over the interval and the step it was handed. It is built by keyword.
+took over the interval, the step it was handed, the maximum over the
+interval's samples of each indicator asked for, one `(n_active, n_comp)`
+matrix per name in the order asked, and the number of samples. With no
+indicator asked for, `acc` is empty and `n_samples` is 0. It is built by
+keyword.
 """
 Base.@kwdef struct IntervalRecord
     time::Float64
     n_substeps::Int
     dt::Float64
+    acc::Vector{Matrix{Float64}}
+    n_samples::Int
 end
 
 """
+    check_cadence(cadence)
+
+The cadence as an `Int`, or a throw: an integer of at least 1, and not a
+`Bool`. It reads no run.
+"""
+function check_cadence(cadence)
+    (cadence isa Integer && !(cadence isa Bool) && cadence >= 1) ||
+        error("The cadence is $(repr(cadence)); a sample is taken every so many substeps, an integer of at least 1.")
+    return Int(cadence)
+end
+
+"""
+    interval_sample(run, u, names, reduction)
+
+The named indicators on the state `u`, on the mesh and the parameters of the
+problem `run` holds: `compute_error`'s reading, of a state that need not be
+`run.u`. Inside a solve `u` is the integrator's state and `run.u` is still
+the interval's start. Nothing the run holds is written.
+"""
+function interval_sample(run::RunningCase, u, names, reduction)
+    nvar = solver_nvar(run.prob.p)
+    values = solution_values(u, run_mesh(run), nvar)
+    return reduce_errors(names, String(reduction), values, run; scalar_variable=nvar == 1 ? 1 : nothing)
+end
+
+"""
+    step_interval(run, accumulate, reduction, cadence)
     step_interval(run)
 
 Advance the run by exactly one remesh interval, `amr_freq` base steps of
@@ -290,23 +324,59 @@ time, on the mesh it is on, and return an `IntervalRecord`. The step follows
 the finest level present, so the count of steps changes with the mesh while
 the interval does not. The count is the integrator's own.
 
+`accumulate` names registered indicators. For each, `acc` is its maximum,
+element by element, over the interval's samples: the state the interval
+starts from, the state after every `cadence`-th step, and always the state
+after the last step. The first and the last are read here, before and after
+the solve. The ones between are read inside it, by a sampler that changes no
+state. `reduction` chooses the columns as it does for `compute_error`. With
+no name, nothing is sampled and the solve runs with the output callback
+alone, which is what the one-argument method does.
+
 When the problem the run holds does not start at the run's time, which is an
 interval with no round since the last one, the problem is posed again on the
 same mesh (`repose!`) before the advance. After a round the problem that
 `adapt!` posed is advanced as it is.
 
-`mesh_epoch` does not move and no adapt is counted. Nothing is accumulated
-over the interval and no mass is returned: those are later items of the
-bridge roadmap's B6.
+`mesh_epoch` does not move and no adapt is counted. No mass is returned:
+that is a later item of the bridge roadmap's B6.
 
-Refused, with nothing changed: a replaced or a broken run, and a run that
-has reached the deck's end time. A solve that throws, or that stops on a
-state that is not finite, is not handled here.
+Refused, with nothing changed: a replaced or a broken run; a run that has
+reached the deck's end time; the names given as one text; what
+`check_cadence` refuses; a reduction that is not registered; and what
+`reduce_errors` refuses of the first sample, a name that is not registered
+among it. A solve that throws, or that stops on a state that is not finite,
+and an indicator that throws inside the solve, are not handled here.
 """
-function step_interval(run::RunningCase)
+function step_interval(run::RunningCase, accumulate, reduction, cadence)
     check_current(run)
     finished(run) && error("The run has reached the deck's end time, $(run.time).")
+    accumulate isa AbstractString &&
+        error("The names are the one text \"$accumulate\"; step_interval takes a list of names.")
+    names = String[String(name) for name in accumulate]
+    every = check_cadence(cadence)
+    String(reduction) in REDUCTIONS ||
+        error("The reduction is \"$reduction\"; the registered reductions are $(collect(REDUCTIONS)).")
+    kept = Ref(Matrix{Float64}[])
+    samples = Ref(0)
+    sampler = nothing
+    if !isempty(names)
+        kept[] = fold_errors(kept[], interval_sample(run, run.u, names, reduction))
+        samples[] = 1
+        sampler = solver_sampling_callback(every) do u
+            kept[] = fold_errors(kept[], interval_sample(run, u, names, reduction))
+            samples[] += 1
+        end
+    end
     run.prob.tspan[1] == run.time || repose!(run)
-    solution = advance!(run)
-    return IntervalRecord(time=run.time, n_substeps=solver_steps(solution), dt=Float64(run.steps[end]))
+    solution = advance!(run; sampler=sampler)
+    steps = solver_steps(solution)
+    if !isempty(names) && steps % every != 0
+        kept[] = fold_errors(kept[], interval_sample(run, run.u, names, reduction))
+        samples[] += 1
+    end
+    return IntervalRecord(time=run.time, n_substeps=steps, dt=Float64(run.steps[end]),
+                          acc=kept[], n_samples=samples[])
 end
+
+step_interval(run::RunningCase) = step_interval(run, String[], "scalar", 1)

@@ -19,6 +19,8 @@
 # element by element for the contract's indicators (B5.1).
 # Read for the indicators themselves (B5.2): the LGL nodes and weights, the
 # mortar's interpolation and the conforming faces' reversal flags.
+# Built for the interval accumulators (B6.2): a sampling callback of the glue's
+# own, from the solver's callback types, and its join with the output callback.
 
 "The root directory of the Jexpresso source this process loaded."
 jexpresso_root() = pkgdir(Jexpresso)
@@ -380,6 +382,45 @@ function solver_output_callback(inputs::Dict, frame::Base.RefValue{Int}, pvd_pat
     end
     return Jexpresso.CallbackSet(Jexpresso.DiscreteCallback(condition, affect!))
 end
+
+# --- A sampler inside a solve -------------------------------------------------------
+# The contract's interval accumulators are sampled between a solve's steps
+# (bridge roadmap B6.2). The solver has no callback for that, so this one is
+# the glue's own, built from the callback types the output callback is built
+# from.
+
+"""
+    solver_sampling_callback(sample!, cadence)
+
+A callback that hands the integrator's state to `sample!` after every
+`cadence`-th accepted step of the solve it is given to. The steps are counted
+here, from 1 at the solve's first step, so one callback serves one solve.
+`sample!` takes the state vector and must not write it.
+
+The state is marked not modified after a sample, so the integrator
+re-evaluates nothing, and the callback saves no point, so the solution a
+solve returns holds what it holds without it. Bridge B6.2's control read one
+final state, bit for bit, with this callback and without it.
+
+The solver's function is called directly here: the callback runs inside a
+`solve` that was entered through `invokelatest`.
+"""
+function solver_sampling_callback(sample!, cadence::Integer)
+    steps = Ref(0)
+    function condition(u, t, integrator)
+        steps[] += 1
+        return steps[] % cadence == 0
+    end
+    function affect!(integrator)
+        sample!(integrator.u)
+        Jexpresso.u_modified!(integrator, false)
+        return nothing
+    end
+    return Jexpresso.DiscreteCallback(condition, affect!; save_positions=(false, false))
+end
+
+"The output callback's set and a sampler in one set, the output callback first."
+solver_join_callbacks(callback, sampler) = Jexpresso.CallbackSet(callback, sampler)
 
 # --- The run, read ------------------------------------------------------------------
 

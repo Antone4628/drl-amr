@@ -146,6 +146,33 @@ function reduce_errors(names, reduction::AbstractString, values::Array{Float64,4
 end
 
 
+"""
+    fold_errors(kept, reading)
+
+The elementwise maximum of two readings of the same indicators, as fresh
+matrices: what an interval's accumulator holds after one more sample. Each
+argument is a vector of matrices as `reduce_errors` returns it, one per
+name. An empty `kept` is an accumulator before its first sample, and the
+result is then a copy of `reading`. Neither argument is written. It reads no
+run, so it can be handed arrays made by hand.
+
+Refused: two readings that differ in their number of matrices or in a
+matrix's size.
+"""
+function fold_errors(kept::Vector{Matrix{Float64}}, reading::Vector{Matrix{Float64}})
+    isempty(kept) && return Matrix{Float64}[copy(matrix) for matrix in reading]
+    length(kept) == length(reading) ||
+        error("The accumulator holds $(length(kept)) indicators and the sample has $(length(reading)).")
+    out = Matrix{Float64}[]
+    for (a, b) in zip(kept, reading)
+        size(a) == size(b) ||
+            error("The accumulator holds a matrix of size $(size(a)) and the sample's is $(size(b)).")
+        push!(out, max.(a, b))
+    end
+    return out
+end
+
+
 # --- The modal indicator's arithmetic, on arrays -------------------------------
 # An element's nodal values on the LGL lattice are a polynomial of degree N in
 # each direction, N = ngl - 1, and so a sum of products of Legendre

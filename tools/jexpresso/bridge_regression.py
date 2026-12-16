@@ -31,7 +31,8 @@ sleep on AC power with the lid open, and does nothing for a closed lid.
 An item adds its own rows to `table()` and its comparisons to `comparisons()`
 in the commit that builds it. The commands are those of the run recipes
 (§8.36 and §8.37 in JEXPRESSO_RUN_RECIPES_BRIDGE_B5.md), row for row, with
-the items since: B6.1's control and four processes (the group b61).
+the items since: B6.1's control and four processes (the group b61) and
+B6.2's (the group b62).
 """
 
 from __future__ import annotations
@@ -71,6 +72,7 @@ V51 = EV / "2026-12-14_b51_compute_error"
 V52 = EV / "2026-12-15_b52_indicators"
 V53 = EV / "2026-12-15_b53_checks"
 V61 = EV / "2026-12-16_b61_advance"
+V62 = EV / "2026-12-16_b62_accumulate"
 COMPILED = HOME / ".julia/compiled/v1.11/Jexpresso"
 PIN_PAIR = "0w0vX_BBDxZ"
 LP = f"@:{E}:{G}:@stdlib"
@@ -106,6 +108,10 @@ CTL52 = (
     r"|refused|sequence_done|exit)|ERROR|signal"
 )
 CTL61 = r"^(expect|fact|solve|read|kept|loop|round|record|result|refused|sequence_done|exit)|ERROR|signal"
+CTL62 = (
+    r"^(expect|fact|solve|sample|acc|bounds|time|cost|kept|joined|round|record|result|refused|sequence_done|exit)"
+    r"|ERROR|signal"
+)
 CHECKPOINT = (
     f"shasum -a 256 {C}/Project.toml {C}/Manifest.toml {C}/LocalPreferences.toml; "
     f"git -C {C} rev-parse --short=9 HEAD; git -C {C} status --short; "
@@ -250,6 +256,15 @@ def table() -> list[Row]:
         rows.append(jl(f"b61_jl_{mesh}", "b61", P6 / "b61_step.jl", env, after=(control,), checks=counts[0]))
         args = ("--mesh", mesh, "--julia-file", P6 / "b61_step.jl", "--cases", K, "--control", pinned)
         rows.append(py(f"b61_py_{mesh}", "b61", P6 / "b61_adapter.py", args, after=(control,), checks=counts[1]))
+    for mesh, number, counts in (("periodic", 20, (211, 208)), ("walled", 21, (186, 183))):
+        control = f"b62_ctl_{mesh}"
+        rows.append(py(control, "b62", P6 / "b62_controls.py", ("--mesh", mesh, "--cases", K), host="ctl", lines=CTL62))
+        pinned, b61 = f"{{lines:{control}}}", str(V61 / f"{number}_ctl_{mesh}_lines.txt")
+        env = (("B62_MESH", mesh), ("B62_CASES", str(K)), ("B62_CONTROL", pinned), ("B62_B61", b61))
+        rows.append(jl(f"b62_jl_{mesh}", "b62", P6 / "b62_accumulate.jl", env, after=(control,), checks=counts[0]))
+        args = ("--mesh", mesh, "--julia-file", P6 / "b62_accumulate.jl", "--cases", K)
+        args += ("--control", pinned, "--b61", b61)
+        rows.append(py(f"b62_py_{mesh}", "b62", P6 / "b62_adapter.py", args, after=(control,), checks=counts[1]))
     lint = ["backends/jexpresso", "tests/jexpresso", "tools/jexpresso/bridge_regression.py"]
     lint += sorted(f"tools/jexpresso/{p.name}" for p in TOOLS.glob("bridge_b[2-9]") if p.is_dir())
     rows += [
@@ -297,6 +312,13 @@ def comparisons() -> tuple[list[Compare], list[Leaves]]:
             Compare(f"b61_ctl_{mesh}", control61, V61 / f"{cn}_ctl_{mesh}_lines.txt"),
             Compare(f"b61_jl_{mesh}", ("interval", "reading"), V61 / f"{jn}_step_julia_{mesh}.txt"),
             Compare(f"b61_py_{mesh}", ("interval", "reading"), V61 / f"{pn}_adapter_{mesh}.txt"),
+        ]
+    control62 = ("expect\tY", "result", "solve", "sample", "acc", "bounds", "kept", "round", "joined")
+    for jn, pn, cn, mesh in ((50, 54, 20, "periodic"), (51, 55, 21, "walled")):
+        out += [
+            Compare(f"b62_ctl_{mesh}", control62, V62 / f"{cn}_ctl_{mesh}_lines.txt"),
+            Compare(f"b62_jl_{mesh}", ("interval", "acc"), V62 / f"{jn}_acc_julia_{mesh}.txt"),
+            Compare(f"b62_py_{mesh}", ("interval", "acc"), V62 / f"{pn}_adapter_{mesh}.txt"),
         ]
     sums = V33 / "57_leaf_sums.txt"
     leaves = [
