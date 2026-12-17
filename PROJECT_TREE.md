@@ -1,6 +1,6 @@
 # Project Tree
 
-Generated: 2026-12-15 20:42:28
+Generated: 2026-12-17 12:17:48
 Project: drl-amr
 Included: .py
 Data dirs: collapsed
@@ -136,9 +136,12 @@ drl-amr/
 │   ├── integration/
 │   │   └── test_multiround_smoke.py
 │   ├── jexpresso/
+│   │   ├── test_jexpresso_accumulate.py
+│   │   ├── test_jexpresso_advance.py
 │   │   ├── test_jexpresso_backend.py
 │   │   ├── test_jexpresso_dry_run.py
 │   │   ├── test_jexpresso_error.py
+│   │   ├── test_jexpresso_interval.py
 │   │   ├── test_jexpresso_marks.py
 │   │   └── test_jexpresso_report.py
 │   ├── mock_quad/
@@ -231,6 +234,13 @@ drl-amr/
 │   │   │   ├── b52_adapter.py
 │   │   │   ├── b52_controls.py
 │   │   │   └── b53_controls.py
+│   │   ├── bridge_b6/
+│   │   │   ├── b61_adapter.py
+│   │   │   ├── b61_controls.py
+│   │   │   ├── b62_adapter.py
+│   │   │   ├── b62_controls.py
+│   │   │   ├── b63_adapter.py
+│   │   │   └── b63_controls.py
 │   │   ├── cases/
 │   │   │   ├── advection2d_dg_amr/
 │   │   │   ├── advection2d_dg_amr_native/
@@ -253,6 +263,7 @@ drl-amr/
 │   │   │   ├── replay_glue.py
 │   │   │   └── replay_regression.py
 │   │   ├── swe_dg/
+│   │   ├── bridge_regression.py
 │   │   └── wrap_identity_check.py
 │   ├── notes/
 │   │   ├── split_records.py
