@@ -21,6 +21,7 @@
 # mortar's interpolation and the conforming faces' reversal flags.
 # Built for the interval accumulators (B6.2): a sampling callback of the glue's
 # own, from the solver's callback types, and its join with the output callback.
+# Read for the interval's mass (B6.3): the parameters' diagonal mass matrix.
 
 "The root directory of the Jexpresso source this process loaded."
 jexpresso_root() = pkgdir(Jexpresso)
@@ -617,6 +618,54 @@ function gather_values(u, connijk, npoin::Int, nelem::Int, ngl::Int, nvar::Int)
         values[e, i, j, v] = u[(v - 1) * npoin + connijk[e, i, j, 1]]
     end
     return values
+end
+
+# --- The mass matrix, read for the contract's mass --------------------------------
+# Under the DG build the parameters' `M` is a vector with one entry per node:
+# the row sum of the node's element mass matrix, which under collocated LGL
+# quadrature is the product of the node's two weights and the element's
+# Jacobian (src/kernel/infrastructure/element_matrices.jl, the DG method of
+# `matrix_wrapper`, with `build_mass_matrix!` and `DSS_mass!`). Its sum is the
+# domain's area, and its product with one variable's nodal values is the LGL
+# quadrature of that variable. An adapt builds a new one, so it is read from
+# the parameters of the problem a run holds, at every call. The vector is the
+# solver's: the caller reads it and writes nothing.
+
+"""
+    solver_mass_matrix(params)
+
+The diagonal mass matrix of a problem's parameters, one entry per node.
+Refused: anything but a `Vector{Float64}` with one entry per node of the
+parameters' mesh, which is a build whose mass matrix is not diagonal or not
+in double precision.
+"""
+function solver_mass_matrix(params)
+    M = params.M
+    M isa Vector{Float64} ||
+        error("The mass matrix is a $(typeof(M)); JexpressoGlue's mass reads a Vector{Float64}, the diagonal of the DG build.")
+    npoin = Int(params.mesh.npoin)
+    length(M) == npoin ||
+        error("The mass matrix has $(length(M)) entries for $npoin nodes.")
+    return M
+end
+
+"""
+    solution_masses(u, M, nvar)
+
+The total of each variable of the solution vector `u` under the diagonal mass
+matrix `M`: a fresh `Vector{Float64}` of `nvar` entries, entry `v` the product
+of `M` with variable `v`'s nodal values, which are entries
+`(v - 1) * npoin + 1` to `v * npoin` of `u` (the layout `solution_values`
+reads). For one variable it is the mass `state_summary` prints, by the same
+call. It takes arrays and no run, so it can be handed vectors made by hand.
+
+Refused: a vector whose length is not `nvar` times the length of `M`.
+"""
+function solution_masses(u::AbstractVector, M::AbstractVector, nvar::Integer)
+    npoin = length(M)
+    length(u) == npoin * nvar ||
+        error("The solution vector has $(length(u)) entries for $npoin nodes and $nvar variables.")
+    return Float64[dot(M, view(u, ((v - 1) * npoin + 1):(v * npoin))) for v in 1:nvar]
 end
 
 # --- The basis and the mortar's interpolation, read for the contract's indicators --

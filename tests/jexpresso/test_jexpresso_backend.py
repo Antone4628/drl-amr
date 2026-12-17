@@ -230,11 +230,10 @@ def test_get_state_before_reset_raises(backend):
 @pytest.mark.parametrize(
     "call",
     [
-        lambda b: b.step_interval(["ind"], "scalar", 1),
         lambda b: b.get_snapshot(),
         lambda b: b.reinitialize_ic(),
     ],
-    ids=["step_interval", "get_snapshot", "reinitialize_ic"],
+    ids=["get_snapshot", "reinitialize_ic"],
 )
 def test_verbs_not_built_raise(backend, call):
     backend.reset({}, amr_freq=1, initial_level=0)

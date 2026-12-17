@@ -13,7 +13,7 @@ with the plain-Julia process's. This script judges the signals that live here:
        ndim 2, nvar 1, max_level 3, the two indicators, the two reductions and
        dry_run the one optional verb offered
   P2   get_state and compute_error before the first reset raise RuntimeError,
-       and each of the three verbs not built raises NotImplementedError
+       and each of the two verbs not built raises NotImplementedError
   P3   reset refuses a non-empty ic and an amr_freq of 0 with ValueError and
        an initial_level of 1 with NotImplementedError, and none of the three
        moves mesh_epoch
@@ -53,7 +53,7 @@ MESHES = {
     "channel": ("gate2d_4x4_channel_native.msh", "dc462d1d17d2d52794c500a407bdec8823d45c0f", (True, False)),
 }
 RECORDED = ("OPENBLAS_NUM_THREADS", "PYTHON_JULIACALL_HANDLE_SIGNALS", "JEXPRESSO_GLUE_UNVERIFIED", "BRIDGE_MESH")
-NOT_BUILT = ("step_interval", "get_snapshot", "reinitialize_ic")
+NOT_BUILT = ("get_snapshot", "reinitialize_ic")
 
 
 def line(*parts):
@@ -159,7 +159,6 @@ def main():
             "compute_error": lambda: backend.compute_error(["ind"], "scalar"),
             "dry_run": lambda: backend.dry_run(marks),
             "apply_marks": lambda: backend.apply_marks(marks),
-            "step_interval": lambda: backend.step_interval(["ind"], "scalar", 1),
             "get_snapshot": lambda: backend.get_snapshot(),
             "reinitialize_ic": lambda: backend.reinitialize_ic(),
         }

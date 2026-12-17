@@ -1,12 +1,14 @@
 """Tests for the Jexpresso backend's private _accumulated, against a stand-in
 for the glue (backends/jexpresso/backend.py).
 
-No Julia runs here. The stand-in's step_interval takes the glue's two forms:
-with the run alone it moves a clock by one interval, and with the names, the
-reduction and the cadence it also hands back one matrix per name and a sample
-count, in the glue's IntervalRecord field names. What an interval's maximum
-is on a solution is the solver's and the glue's, judged live by
-tools/jexpresso/bridge_b6/b62_adapter.py, run by hand (bridge roadmap B6.2).
+No Julia runs here. The stand-in's step_interval takes the glue's four
+arguments: it moves a clock by one interval and hands back one matrix per
+name, a sample count and a mass, in the glue's IntervalRecord field names.
+_accumulated is the public step_interval with no aux, less its mass (bridge
+roadmap B6.3), so every call reaches the glue in that one form. What an
+interval's maximum is on a solution is the solver's and the glue's, judged
+live by tools/jexpresso/bridge_b6/b62_adapter.py, run by hand (bridge roadmap
+B6.2). The public verb's own tests are test_jexpresso_interval.py.
 
 Run: pytest tests/jexpresso/test_jexpresso_accumulate.py -v
 """
@@ -64,7 +66,7 @@ def strip_mesh(epoch: int, time: float) -> types.SimpleNamespace:
 
 
 class AccumulateGlue:
-    """The glue's eleven functions: step_interval in both of its forms, recording what it is handed."""
+    """The glue's eleven functions: step_interval records what it is handed and returns a whole record."""
 
     def __init__(self) -> None:
         self.calls: list[str] = []
@@ -119,21 +121,19 @@ class AccumulateGlue:
     def compute_error(self, run, names, reduction):
         return [np.zeros((N, 1)) for _ in names]
 
-    def step_interval(self, run, *rest):
+    def step_interval(self, run, names, reduction, cadence):
         self.calls.append("step_interval")
-        self.handed.append((run, *rest))
+        self.handed.append((run, list(names), reduction, cadence))
         self.time += T
-        acc = []
-        if rest:
-            names, _reduction, _cadence = rest
-            acc = [np.full((N, 1), VALUES[name]) for name in names]
+        acc = [np.full((N, 1), VALUES[name]) for name in names]
         self.made = acc
         return types.SimpleNamespace(
             time=np.float64(self.time),
             n_substeps=np.int64(STEPS),
             dt=np.float64(0.025),
             acc=acc,
-            n_samples=np.int64(STEPS + 1 if rest else 0),
+            n_samples=np.int64(STEPS + 1 if acc else 0),
+            mass=np.array([3.25]),
         )
 
     def handles(self) -> dict:
@@ -210,9 +210,9 @@ def test_a_repeated_name_is_asked_for_once(glue, started):
     assert list(acc) == ["modal", "face_jump"]
 
 
-def test_no_name_makes_the_glues_one_argument_call_and_returns_no_array(glue, started):
+def test_no_name_hands_the_glue_an_empty_list_and_returns_no_array(glue, started):
     time, n_substeps, acc = started._accumulated([], "scalar", 3)
-    assert glue.handed == [(glue.run,)]
+    assert glue.handed == [(glue.run, [], "scalar", 3)]
     assert (time, n_substeps, acc) == (T, STEPS, {})
 
 
@@ -248,10 +248,6 @@ def test_an_accumulated_interval_moves_the_time_and_not_the_epoch(started):
 
 # --- What is beside it ---------------------------------------------------------------
 
-def test_advance_and_the_public_verb_are_as_they_were(glue, started):
+def test_advance_beside_it_returns_what_it_returned(glue, started):
     assert started._advance() == (T, STEPS)
-    assert glue.handed == [(glue.run,)]
-    before = list(glue.calls)
-    with pytest.raises(NotImplementedError, match=r"^step_interval: built at bridge roadmap B6"):
-        started.step_interval(["modal"], "scalar", 1)
-    assert glue.calls == before
+    assert glue.handed == [(glue.run, [], "scalar", 1)]

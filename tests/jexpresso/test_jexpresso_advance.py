@@ -3,9 +3,12 @@ the glue (backends/jexpresso/backend.py).
 
 No Julia runs here. The stand-in's step_interval moves a clock by one interval
 and hands back a record with the glue's IntervalRecord fields, as numpy
-scalars, and counts the epoch as verbs.jl does: an advance raises none. What
-an interval does to a solution is the solver's, judged live by
-tools/jexpresso/bridge_b6/b61_adapter.py, run by hand (bridge roadmap B6.1).
+scalars and arrays, and counts the epoch as verbs.jl does: an advance raises
+none. _advance is the public step_interval with nothing accumulated, less the
+rest of its report (bridge roadmap B6.3), so the stand-in takes the glue's
+four arguments. What an interval does to a solution is the solver's, judged
+live by tools/jexpresso/bridge_b6/b61_adapter.py, run by hand (bridge roadmap
+B6.1). The public verb's own tests are test_jexpresso_interval.py.
 
 Run: pytest tests/jexpresso/test_jexpresso_advance.py -v
 """
@@ -23,6 +26,7 @@ from contract.backend import SolverBackend
 N = 6
 T = 0.5
 STEPS = 20
+MASS = 3.25
 CASE = dict(equations="AdvDiff", expected_tree="tree", expected_mesh_blob="blob")
 
 
@@ -67,6 +71,7 @@ class AdvanceGlue:
     def __init__(self) -> None:
         self.calls: list[str] = []
         self.advanced: list[int] = []
+        self.handed: list[tuple] = []
         self.epoch = 0
         self.run = 0
         self.time = 0.0
@@ -118,11 +123,19 @@ class AdvanceGlue:
     def compute_error(self, run, names, reduction):
         return [np.zeros((N, 1)) for _ in names]
 
-    def step_interval(self, run):
+    def step_interval(self, run, names, reduction, cadence):
         self.calls.append("step_interval")
         self.advanced.append(run)
+        self.handed.append((run, list(names), reduction, cadence))
         self.time += T
-        return types.SimpleNamespace(time=np.float64(self.time), n_substeps=np.int64(STEPS), dt=np.float64(0.025))
+        return types.SimpleNamespace(
+            time=np.float64(self.time),
+            n_substeps=np.int64(STEPS),
+            dt=np.float64(0.025),
+            acc=[],
+            n_samples=np.int64(0),
+            mass=np.array([MASS]),
+        )
 
     def handles(self) -> dict:
         return {name: getattr(self, name) for name in session.GLUE_NAMES}
@@ -152,11 +165,9 @@ def test_step_interval_is_one_of_the_names_the_session_fetches():
     assert "step_interval" in session.GLUE_NAMES
 
 
-def test_the_public_verb_is_still_not_built_and_calls_nothing(glue, started):
-    before = list(glue.calls)
-    with pytest.raises(NotImplementedError, match=r"^step_interval: built at bridge roadmap B6"):
-        started.step_interval([], "scalar", 1)
-    assert glue.calls == before
+def test_advance_is_the_public_verb_with_nothing_accumulated(glue, started):
+    started._advance()
+    assert glue.handed == [(glue.run, [], "scalar", 1)]
 
 
 def test_describe_is_unchanged_by_the_private_method(backend):

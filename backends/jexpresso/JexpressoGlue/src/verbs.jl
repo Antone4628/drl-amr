@@ -4,7 +4,7 @@
 # 6.2), the same round predicted with no mesh built (B4.1; section 6.2), the
 # error indicators computed by name (B5.1; section 6.2) and one remesh
 # interval advanced (B6.1; section 6.2), with the named indicators' maxima
-# over it (B6.2).
+# over it (B6.2) and each variable's mass at its end (B6.3).
 #
 # A verb is what raises the contract's `mesh_epoch`. The loop's own functions
 # (`start_run`, `advance!`, `adapt!`, `replay!`) never do, so a run driven
@@ -277,9 +277,9 @@ end
 What `step_interval` returns: the time the run reached, the steps the solver
 took over the interval, the step it was handed, the maximum over the
 interval's samples of each indicator asked for, one `(n_active, n_comp)`
-matrix per name in the order asked, and the number of samples. With no
-indicator asked for, `acc` is empty and `n_samples` is 0. It is built by
-keyword.
+matrix per name in the order asked, the number of samples, and the mass of
+each variable at the time reached, one entry per variable. With no indicator
+asked for, `acc` is empty and `n_samples` is 0. It is built by keyword.
 """
 Base.@kwdef struct IntervalRecord
     time::Float64
@@ -287,6 +287,7 @@ Base.@kwdef struct IntervalRecord
     dt::Float64
     acc::Vector{Matrix{Float64}}
     n_samples::Int
+    mass::Vector{Float64}
 end
 
 """
@@ -338,8 +339,12 @@ interval with no round since the last one, the problem is posed again on the
 same mesh (`repose!`) before the advance. After a round the problem that
 `adapt!` posed is advanced as it is.
 
-`mesh_epoch` does not move and no adapt is counted. No mass is returned:
-that is a later item of the bridge roadmap's B6.
+`mass` is each variable's total under the diagonal mass matrix, read once,
+from the solution the interval ends on (`solution_masses`). On a periodic
+mesh the interval conserves it to rounding. Nothing is read at the
+interval's start.
+
+`mesh_epoch` does not move and no adapt is counted.
 
 Refused, with nothing changed: a replaced or a broken run; a run that has
 reached the deck's end time; the names given as one text; what
@@ -375,8 +380,10 @@ function step_interval(run::RunningCase, accumulate, reduction, cadence)
         kept[] = fold_errors(kept[], interval_sample(run, run.u, names, reduction))
         samples[] += 1
     end
+    params = run.prob.p
+    mass = solution_masses(run.u, solver_mass_matrix(params), solver_nvar(params))
     return IntervalRecord(time=run.time, n_substeps=steps, dt=Float64(run.steps[end]),
-                          acc=kept[], n_samples=samples[])
+                          acc=kept[], n_samples=samples[], mass=mass)
 end
 
 step_interval(run::RunningCase) = step_interval(run, String[], "scalar", 1)

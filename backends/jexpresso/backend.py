@@ -2,17 +2,18 @@
 
 JexpressoBackend speaks the nine verbs of contract.backend.SolverBackend
 (SOLVER_CONTRACT_V2 section 6) on one Jexpresso case held in this process
-through juliacall. Six verbs are built: describe, get_state and a reset onto
+through juliacall. Seven verbs are built: describe, get_state and a reset onto
 the base mesh (bridge roadmap B2.4), apply_marks, which applies one round of
 marks (B3.1) and returns the new state with its AdaptReport (B3.2), dry_run,
 which predicts that round with no mesh built (B4.1) and which describe()
-lists as an optional verb (B4.2), and compute_error, which returns the glue's
-registered indicators by name under one of its two reductions (B5.1). The
-other three raise NotImplementedError until their phases build them. One
-remesh interval is advanced by the private _advance (B6.1), and by the
-private _accumulated, which also returns the named indicators' maxima over
-the interval (B6.2): the public step_interval returns a whole IntervalReport
-and waits for its mass (B6.3).
+lists as an optional verb (B4.2), compute_error, which returns the glue's
+registered indicators by name under one of its two reductions (B5.1), and
+step_interval, which advances one remesh interval (B6.1) and returns an
+IntervalReport with the named indicators' maxima over it (B6.2) and each
+variable's mass at its end (B6.3). The other two raise NotImplementedError:
+get_snapshot until its phase builds it, and reinitialize_ic, which this
+backend does not offer. The private _advance and _accumulated are
+step_interval with fewer returns, kept for the probes of B6.1 and B6.2.
 
 The backend never imports juliacall. An entry script starts Julia and fetches
 the glue's functions (backends/jexpresso/session.py) and hands them in, so a
@@ -31,7 +32,7 @@ from pathlib import Path
 import numpy as np
 
 from contract.backend import BackendInfo
-from contract.reports import AdaptReport, IntervalReport, PathSnapshot
+from contract.reports import AdaptReport, AuxFields, IntervalReport, PathSnapshot
 from contract.solver_contract import COARSEN, HOLD, REFINE
 from contract.state import SolverState
 
@@ -312,82 +313,94 @@ class JexpressoBackend:
             out[name] = view
         return out
 
-    # --- The advance -----------------------------------------------------------
+    # --- The interval ----------------------------------------------------------
 
-    def _advance(self) -> tuple[float, int]:
-        """Advance exactly one remesh interval and return the time and the step count.
+    def step_interval(
+        self, accumulate: Sequence[str], reduction: str, cadence: int, aux: Sequence[str] = ()
+    ) -> IntervalReport:
+        """Advance exactly one remesh interval and return its report. No mesh change.
 
-        The two fields of the contract's IntervalReport that bridge roadmap
-        B6.1 builds. The public step_interval returns the whole report and
-        stays unbuilt until the report's mass exists (B6.3), as _adapt stood
-        in for apply_marks before the AdaptReport existed. The mesh does not
-        change and mesh_epoch does not rise. An interval with no round since
-        the last one is legal: the glue poses its problem again.
+        acc is the maximum over the interval's samples of each indicator named
+        in accumulate: the state the interval starts from, the state after
+        every cadence-th solver step, and always the state after the last.
+        aux names registered indicators too, accumulated over the same samples
+        and returned apart, as AuxFields. true_error is not a name yet (bridge
+        roadmap B6.4). mass is each variable's total at the report's time,
+        read once, after the advance. One call of the glue serves every name.
+        mesh_epoch does not rise. An interval with no round since the last one
+        is legal: the glue poses its problem again.
+
+        Not built yet: a frame written during the interval is not returned as
+        a snapshot (B8), and a solve that throws or a state that is not finite
+        raises no BackendFailure (B6.5).
+
+        Returns:
+            An IntervalReport. acc holds the names of accumulate in the order
+            asked, a repeated name once, each (n_active, n_comp) float64. aux
+            holds the names of aux likewise, or is None when none is asked. A
+            name asked in both is sampled once and is the same array in both.
+            mass is (nvar,) float64. Every array is a read-only view of an
+            array the glue made for this call. snapshot is None.
 
         Raises:
             RuntimeError: If no episode has begun.
+            ValueError: If a name of accumulate or of aux, or the reduction,
+                is not one describe() lists, or cadence is not an integer of
+                at least 1. The glue is not called.
         """
         if not self._episode:
             raise RuntimeError("no episode: call reset first")
-        record = self._glue["step_interval"](self._run)
-        return float(record.time), int(record.n_substeps)
+        for label, asked in (("accumulate", accumulate), ("aux", aux)):
+            unknown = [name for name in asked if name not in self._info.indicators]
+            if unknown:
+                raise ValueError(
+                    f"{label}: unknown names {unknown}, expected names from {list(self._info.indicators)}"
+                )
+        if reduction not in self._info.reductions:
+            raise ValueError(f"reduction: {reduction!r}, expected one of {list(self._info.reductions)}")
+        if isinstance(cadence, bool) or not isinstance(cadence, int | np.integer) or cadence < 1:
+            raise ValueError(f"cadence: {cadence!r}, expected an integer of at least 1")
+        acc_names = list(dict.fromkeys(accumulate))
+        aux_names = list(dict.fromkeys(aux))
+        names = list(dict.fromkeys([*acc_names, *aux_names]))
+        record = self._glue["step_interval"](self._run, names, reduction, int(cadence))
+        arrays = {}
+        for name, matrix in zip(names, record.acc, strict=True):
+            view = np.asarray(matrix)
+            view.flags.writeable = False
+            arrays[name] = view
+        mass = np.asarray(record.mass)
+        mass.flags.writeable = False
+        return IntervalReport(
+            time=float(record.time),
+            n_substeps=int(record.n_substeps),
+            acc={name: arrays[name] for name in acc_names},
+            mass=mass,
+            aux=AuxFields(fields={name: arrays[name] for name in aux_names}) if aux_names else None,
+        )
+
+    def _advance(self) -> tuple[float, int]:
+        """Advance one remesh interval and return the time and the step count.
+
+        step_interval with nothing accumulated, less the rest of its report.
+        Kept for the probes of bridge roadmap B6.1, which were written before
+        the report existed.
+        """
+        report = self.step_interval((), "scalar", 1)
+        return report.time, report.n_substeps
 
     def _accumulated(
         self, accumulate: Sequence[str], reduction: str, cadence: int
     ) -> tuple[float, int, dict[str, np.ndarray]]:
         """Advance one remesh interval and return the time, the step count and acc.
 
-        acc is the maximum over the interval's samples of each named
-        indicator: the state the interval starts from, the state after every
-        cadence-th solver step, and always the state after the last. The
-        three fields of the contract's IntervalReport that bridge roadmap
-        B6.1 and B6.2 build. Like _advance it stands in for the public
-        step_interval until the report's mass exists (B6.3). The mesh does
-        not change and mesh_epoch does not rise.
-
-        Returns:
-            The time, the step count, and the arrays by name in the order
-            asked, a repeated name once. Each is (n_active, n_comp) float64,
-            a read-only view of an array the glue made for this call. No
-            name gives an empty mapping, and the interval is advanced with
-            nothing sampled.
-
-        Raises:
-            RuntimeError: If no episode has begun.
-            ValueError: If a name or the reduction is not one describe()
-                lists, or cadence is not an integer of at least 1. The glue
-                is not called.
+        step_interval with no aux, less its mass. Kept for the probes of
+        bridge roadmap B6.2, which were written before the report existed.
         """
-        if not self._episode:
-            raise RuntimeError("no episode: call reset first")
-        unknown = [name for name in accumulate if name not in self._info.indicators]
-        if unknown:
-            raise ValueError(
-                f"accumulate: unknown names {unknown}, expected names from {list(self._info.indicators)}"
-            )
-        if reduction not in self._info.reductions:
-            raise ValueError(f"reduction: {reduction!r}, expected one of {list(self._info.reductions)}")
-        if isinstance(cadence, bool) or not isinstance(cadence, int | np.integer) or cadence < 1:
-            raise ValueError(f"cadence: {cadence!r}, expected an integer of at least 1")
-        names = list(dict.fromkeys(accumulate))
-        if not names:
-            record = self._glue["step_interval"](self._run)
-            return float(record.time), int(record.n_substeps), {}
-        record = self._glue["step_interval"](self._run, names, reduction, int(cadence))
-        acc = {}
-        for name, matrix in zip(names, record.acc, strict=True):
-            view = np.asarray(matrix)
-            view.flags.writeable = False
-            acc[name] = view
-        return float(record.time), int(record.n_substeps), acc
+        report = self.step_interval(accumulate, reduction, cadence)
+        return report.time, report.n_substeps, dict(report.acc)
 
     # --- Verbs not built yet -------------------------------------------------
-
-    def step_interval(
-        self, accumulate: Sequence[str], reduction: str, cadence: int, aux: Sequence[str] = ()
-    ) -> IntervalReport:
-        """Not built: bridge roadmap B6."""
-        raise NotImplementedError("step_interval: built at bridge roadmap B6")
 
     def get_snapshot(self, write: bool = False) -> PathSnapshot:
         """Not built: bridge roadmap B8."""
