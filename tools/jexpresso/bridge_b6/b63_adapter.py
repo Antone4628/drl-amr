@@ -20,7 +20,7 @@ Judged here, beside the reporters' checks:
     M6   a name in aux comes back in AuxFields with the bits acc has for it in
          the same call, and a name in aux alone is absent from acc
     M7   refused, with the run as it was: the verb before a reset, a name that
-         is not registered in accumulate, true_error in aux, a reduction that
+         is not registered in accumulate or in aux, a reduction that
          is not registered, a cadence of 0 and a cadence that is not an
          integer
 
@@ -52,7 +52,7 @@ CASE = "advection2d_dg_bridge"
 EQUATIONS = "AdvDiff"
 # Written here and not read from the glue: git's tree hash of the case
 # directory, and per mesh the file and git's blob hash of it.
-TREE = "21975615b8eb336ce32e3a6f055ebdf9e22c6b7f"
+TREE = "124c19d32eeffa453e4896b11ac6efc0c4b926b6"
 MESHES = {
     "periodic": ("gate2d_4x4_periodic_native.msh", "79072abf9e7a58d37833bc038737ba9ddb9bf53e"),
     "walled": ("gate2d_4x4_walled.msh", "0d1ec56bcb456496855d1855a6d19374e0e898af"),
@@ -240,9 +240,9 @@ def main():
         refused("a_name_that_is_not_registered_is_refused",
                 lambda: adapter.step_interval(["modal", "zz"], "scalar", 1), ValueError,
                 "accumulate: unknown names ['zz']")
-        refused("true_error_in_aux_is_refused",
-                lambda: adapter.step_interval(names, "scalar", 1, aux=["true_error"]), ValueError,
-                "aux: unknown names ['true_error']")
+        refused("a_name_in_aux_that_is_not_registered_is_refused",
+                lambda: adapter.step_interval(names, "scalar", 1, aux=["zz"]), ValueError,
+                "aux: unknown names ['zz']")
         refused("a_reduction_that_is_not_registered_is_refused",
                 lambda: adapter.step_interval(names, "sum", 1), ValueError, "reduction: 'sum'")
         refused("a_cadence_of_zero_is_refused",

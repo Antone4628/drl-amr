@@ -27,7 +27,7 @@ T = 0.5
 STEPS = 20
 CASE = dict(equations="AdvDiff", expected_tree="tree", expected_mesh_blob="blob")
 INDICATORS = ("modal", "face_jump")
-VALUES = {"modal": 2.0, "face_jump": 3.0}
+VALUES = {"modal": 2.0, "face_jump": 3.0, "true_error": 5.0}
 MASS = 3.25
 
 
@@ -67,7 +67,7 @@ def strip_mesh(epoch: int, time: float, nvar: int) -> types.SimpleNamespace:
 
 
 class IntervalGlue:
-    """The glue's eleven functions: step_interval records what it is handed and returns a whole record."""
+    """The glue's twelve functions: step_interval records what it is handed and returns a whole record."""
 
     def __init__(self, nvar: int = 1) -> None:
         self.nvar = nvar
@@ -143,6 +143,9 @@ class IntervalGlue:
             n_samples=np.int64(STEPS + 1 if names else 0),
             mass=self.mass,
         )
+
+    def aux_names(self):
+        return ()
 
     def handles(self) -> dict:
         return {name: getattr(self, name) for name in session.GLUE_NAMES}
@@ -339,3 +342,73 @@ def test_an_interval_moves_the_time_and_not_the_epoch(started):
 def test_two_intervals_in_a_row_need_no_round_between(started):
     assert started.step_interval([], "scalar", 1).time == T
     assert started.step_interval([], "scalar", 1).time == 2 * T
+
+
+# --- The auxiliary fields (bridge roadmap B6.4) ----------------------------------
+
+class ExactGlue(IntervalGlue):
+    """A glue whose case has an exact solution: it offers true_error."""
+
+    def aux_names(self):
+        return ("true_error",)
+
+
+def exact_pair(tmp_path, monkeypatch):
+    glue = ExactGlue()
+    return glue, make(glue, tmp_path, monkeypatch)
+
+
+def test_a_case_with_no_exact_solution_lists_no_auxiliary_field(started):
+    assert started.describe().aux_fields == ()
+
+
+def test_describe_lists_true_error_apart_from_the_indicators(tmp_path, monkeypatch):
+    _glue, backend = exact_pair(tmp_path, monkeypatch)
+    info = backend.describe()
+    assert info.indicators == INDICATORS
+    assert info.aux_fields == ("true_error",)
+
+
+def test_true_error_in_aux_comes_back_in_aux_alone(tmp_path, monkeypatch):
+    glue, backend = exact_pair(tmp_path, monkeypatch)
+    report = backend.step_interval(["modal"], "scalar", 1, aux=["true_error"])
+    assert glue.handed[-1][1] == ["modal", "true_error"]
+    assert list(report.acc) == ["modal"]
+    assert list(report.aux.fields) == ["true_error"]
+    array = report.aux.fields["true_error"]
+    assert array.shape == (N, 1) and (array == VALUES["true_error"]).all()
+    assert np.shares_memory(array, glue.made["true_error"])
+    assert not array.flags.writeable
+
+
+def test_true_error_with_nothing_accumulated(tmp_path, monkeypatch):
+    _glue, backend = exact_pair(tmp_path, monkeypatch)
+    report = backend.step_interval([], "scalar", 3, aux=["true_error"])
+    assert dict(report.acc) == {}
+    assert list(report.aux.fields) == ["true_error"]
+
+
+def test_true_error_in_accumulate_is_refused(tmp_path, monkeypatch):
+    glue, backend = exact_pair(tmp_path, monkeypatch)
+    before = list(glue.calls)
+    wanted = r"^accumulate: unknown names \['true_error'\], expected names from \['modal', 'face_jump'\]"
+    with pytest.raises(ValueError, match=wanted):
+        backend.step_interval(["modal", "true_error"], "scalar", 1)
+    assert glue.calls == before
+
+
+def test_compute_error_refuses_true_error_where_the_case_offers_it(tmp_path, monkeypatch):
+    glue, backend = exact_pair(tmp_path, monkeypatch)
+    before = list(glue.calls)
+    with pytest.raises(ValueError, match=r"^indicators: unknown names \['true_error'\]"):
+        backend.compute_error(["true_error"], "scalar")
+    assert glue.calls == before
+
+
+def test_an_unknown_name_in_aux_is_refused_against_both_lists(tmp_path, monkeypatch):
+    glue, backend = exact_pair(tmp_path, monkeypatch)
+    before = list(glue.calls)
+    wanted = r"^aux: unknown names \['zz'\], expected names from \['modal', 'face_jump', 'true_error'\]"
+    with pytest.raises(ValueError, match=wanted):
+        backend.step_interval(["modal"], "scalar", 1, aux=["true_error", "zz"])
+    assert glue.calls == before

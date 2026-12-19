@@ -21,6 +21,11 @@
 # indicators' arithmetic read no run: their inputs are names and arrays. The
 # two registered indicators at its foot read the run they are handed, through
 # functions of internals.jl and loop.jl.
+#
+# An auxiliary field is training-only and is never an indicator (bridge
+# roadmap B6.4; the solver contract v2, section 6.2): `compute_error` does not
+# know it. It is registered apart, as a function that prepares a reader for
+# one interval on one mesh, with a test of whether the loaded case offers it.
 
 "The reductions from the solution's variables to the returned columns, by name."
 const REDUCTIONS = ("scalar", "per_variable")
@@ -364,6 +369,119 @@ function face_jump_indicator(values::Array{Float64,3}, faces, mortars, interp::A
 end
 
 
+# --- The true error's arithmetic, on arrays -------------------------------------
+# An element's true error is the L2 norm over it of its solution less the exact
+# solution, divided by nothing: the squares of the elements' values add up to
+# the square of the global L2 error. The integral is by a Gauss rule, with the
+# element's polynomial lifted to the rule's points and the exact solution
+# evaluated there. A rule at the solver's own nodes would read nothing wherever
+# the nodal values are exact, as they are at time 0 (bridge B6.4's control).
+
+"""
+    gauss_rule(m)
+
+The Gauss-Legendre rule of `m` points on [-1, 1]: its points, ascending, and
+its weights, as two fresh vectors. The points are the roots of P_m, by
+Newton's iteration on the three-term recurrence of `legendre_values`.
+
+Refused: fewer than one point.
+"""
+function gauss_rule(m::Integer)
+    m >= 1 || error("A Gauss rule has at least one point; this one is asked for $m.")
+    points = Vector{Float64}(undef, m)
+    weights = Vector{Float64}(undef, m)
+    for i in 1:m
+        x = -cos(pi * (i - 0.25) / (m + 0.5))
+        for _ in 1:100
+            p = legendre_values(m, x)
+            slope = m * (x * p[m + 1] - p[m]) / (x^2 - 1)
+            step = p[m + 1] / slope
+            x -= step
+            abs(step) <= 4 * eps(Float64) && break
+        end
+        p = legendre_values(m, x)
+        slope = m * (x * p[m + 1] - p[m]) / (x^2 - 1)
+        points[i] = x
+        weights[i] = 2 / ((1 - x^2) * slope^2)
+    end
+    return points, weights
+end
+
+"""
+    lift_matrix(nodes, weights, points)
+
+The matrix that takes nodal values at the LGL `nodes` to the values of their
+polynomial at `points`: row `g` holds every Lagrange polynomial of the nodes
+at `points[g]`. It is the Legendre polynomials at the points times
+`nodal_to_modal`.
+
+Refused: what `nodal_to_modal` refuses.
+"""
+function lift_matrix(nodes::Vector{Float64}, weights::Vector{Float64}, points::Vector{Float64})
+    Vi = nodal_to_modal(nodes, weights)
+    N = length(nodes) - 1
+    lift = Matrix{Float64}(undef, length(points), N + 1)
+    for g in eachindex(points)
+        lift[g, :] = transpose(Vi) * legendre_values(N, points[g])
+    end
+    return lift
+end
+
+"""
+    element_points(xlo, hx, ylo, hy, points)
+
+Every element's quadrature points, as two flat vectors of x and of y. Point
+`(e, g, h)`, element `e` with rule point `g` along x and `h` along y, is entry
+`e + (g - 1) * nelem + (h - 1) * nelem * m`, so a vector of values at the
+points reshapes to `(nelem, m, m)`.
+"""
+function element_points(xlo, hx, ylo, hy, points::Vector{Float64})
+    nelem, m = length(hx), length(points)
+    px = Vector{Float64}(undef, nelem * m * m)
+    py = Vector{Float64}(undef, nelem * m * m)
+    k = 0
+    for h in 1:m, g in 1:m, e in 1:nelem
+        k += 1
+        px[k] = xlo[e] + (points[g] + 1) / 2 * hx[e]
+        py[k] = ylo[e] + (points[h] + 1) / 2 * hy[e]
+    end
+    return px, py
+end
+
+"""
+    true_error_values(values, exact, lift, weights, hx, hy)
+
+For each element, the L2 norm over it of its solution less the exact
+solution, as a fresh `Vector{Float64}`. `values` is one variable's nodal
+values, `(nelem, ngl, ngl)`, the second index along x. `exact` is the exact
+solution at the rule's points, `(nelem, m, m)`, the second index along x.
+`lift` is `lift_matrix`'s and `weights` the rule's. `hx` and `hy` are the
+elements' extents. It reads no run, so it can be handed arrays made by hand.
+
+Refused: arrays whose sizes do not agree.
+"""
+function true_error_values(values::Array{Float64,3}, exact::Array{Float64,3}, lift::Matrix{Float64},
+                           weights::Vector{Float64}, hx, hy)
+    nelem, m = size(values, 1), length(weights)
+    (size(values, 2) == size(lift, 2) && size(values, 3) == size(lift, 2) && size(lift, 1) == m) ||
+        error("The values are on a lattice of $(size(values, 2)) by $(size(values, 3)) nodes and the lift is $(size(lift)), for a rule of $m points.")
+    size(exact) == (nelem, m, m) ||
+        error("The exact solution has size $(size(exact)); the true error reads ($nelem, $m, $m).")
+    (length(hx) == nelem && length(hy) == nelem) ||
+        error("There are $(length(hx)) x extents and $(length(hy)) y extents for $nelem elements.")
+    out = Vector{Float64}(undef, nelem)
+    for e in 1:nelem
+        held = lift * values[e, :, :] * transpose(lift)
+        s = 0.0
+        for h in 1:m, g in 1:m
+            s += weights[g] * weights[h] * (held[g, h] - exact[e, g, h])^2
+        end
+        out[e] = sqrt(hx[e] * hy[e] / 4 * s)
+    end
+    return out
+end
+
+
 # --- The registered indicators, on a running case ------------------------------
 # Each fetches what its arithmetic needs from the run it is handed and calls
 # the function above. The nodes come from the run's own build, the weights
@@ -433,3 +551,129 @@ end
 # The glue's own indicators, in the order `describe()` lists them.
 register_indicator!("modal", modal_of_run)
 register_indicator!("face_jump", face_jump_of_run)
+
+
+# --- The auxiliary fields: training-only, and never indicators -----------------
+# An auxiliary field is registered as two functions. `prepare(run)` is called
+# once for an interval and returns a reader, `(values, columns, time)` to one
+# `(nelem, n_comp)` matrix: `values` is the solution element by element as
+# `solution_values` returns it, `columns` the variables the reduction chose,
+# and `time` the time the values are at. `available()` says whether the loaded
+# case offers the field. What a field needs of the mesh is built in `prepare`,
+# since the mesh does not change inside an interval.
+
+"The registered auxiliary fields, `name => (prepare, available)`, in the order registered."
+const AUX_FIELDS = Pair{String,Any}[]
+
+"""
+    register_aux_field!(name, prepare, available)
+
+Register an auxiliary field under `name`.
+
+Refused: a name that is not text or is empty, a name an indicator or another
+auxiliary field has, and a `prepare` or an `available` that is not a function.
+"""
+function register_aux_field!(name, prepare, available)
+    (name isa AbstractString && !isempty(name)) ||
+        error("An auxiliary field is registered under a name, a text that is not empty; this one is $(repr(name)).")
+    (name in indicator_names() || is_aux_name(name)) &&
+        error("The name \"$name\" is already registered.")
+    (prepare isa Function && available isa Function) ||
+        error("The auxiliary field registered as \"$name\" needs two functions, one to prepare a reader and one to say whether it is offered.")
+    push!(AUX_FIELDS, String(name) => (prepare, available))
+    return nothing
+end
+
+"Whether an auxiliary field is registered under `name`, offered by the loaded case or not."
+is_aux_name(name::AbstractString) = any(first(entry) == name for entry in AUX_FIELDS)
+
+"""
+    aux_names()
+
+The auxiliary fields the loaded case offers, by name, in the order
+registered, as a fresh vector of `String`. Before a case is loaded it is
+empty for every field that needs something of the case.
+"""
+aux_names() = String[first(entry) for entry in AUX_FIELDS if Base.invokelatest(last(entry)[2])]
+
+"""
+    prepare_aux_field(name, run)
+
+The reader of the auxiliary field `name` for one interval of `run`.
+
+Refused: a name that is not registered, and a field the loaded case does not
+offer.
+"""
+function prepare_aux_field(name::AbstractString, run)
+    for (registered, (prepare, available)) in AUX_FIELDS
+        registered == name || continue
+        Base.invokelatest(available) ||
+            error("The loaded case does not offer the auxiliary field \"$name\"; the fields it offers are $(aux_names()).")
+        return Base.invokelatest(prepare, run)
+    end
+    error("No auxiliary field is registered under the name \"$name\".")
+end
+
+"""
+    check_aux_values(name, got, nelem, ncols)
+
+Return what the reader of the auxiliary field `name` returned, or throw: a
+`Matrix{Float64}` of `nelem` rows and `ncols` columns, every value finite and
+not negative.
+"""
+function check_aux_values(name::AbstractString, got, nelem::Integer, ncols::Integer)
+    got isa Matrix{Float64} ||
+        error("The auxiliary field \"$name\" returned a $(typeof(got)), not a Matrix{Float64}.")
+    size(got) == (nelem, ncols) ||
+        error("The auxiliary field \"$name\" returned a matrix of size $(size(got)) for $nelem elements and $ncols columns.")
+    bad = findfirst(x -> !(isfinite(x) && x >= 0), got)
+    bad === nothing ||
+        error("The auxiliary field \"$name\" returned $(got[bad]); a value is finite and not negative.")
+    return got
+end
+
+"The Gauss points a side of the true error's rule: within 1e-6 of a rule at 48 on every reading of bridge B6.4's control."
+const TRUE_ERROR_POINTS = 16
+
+"""
+    true_error_of_run(run)
+
+The reader of the auxiliary field `true_error` for one interval of `run`:
+each element's L2 norm of the solution less the case's exact solution, one
+column per variable the reduction chose (`true_error_values`). The rule, the
+lift, the points and the domain are built here, once. The reader evaluates
+the exact solution at every point, at the time it is handed, and takes the
+norm.
+
+On an axis that wraps the case sums the exact solution over its images, and
+on a walled axis it does not: the reader hands the case the state's
+`periodic`.
+
+Refused: a context that is not a running case, a case with no exact
+solution, and what `mesh_state`, `solver_nodes` and `solver_weights` refuse.
+"""
+function true_error_of_run(run)
+    check_indicator_run("true_error", run)
+    exact = solver_exact_function()
+    state = mesh_state(run)
+    lo, hi, periodic = state.domain_lo, state.domain_hi, state.periodic
+    xs, ys = mesh_corners(run_mesh(run))
+    hx, hy = xs[:, 2] .- xs[:, 1], ys[:, 3] .- ys[:, 1]
+    points, weights = gauss_rule(TRUE_ERROR_POINTS)
+    lift = lift_matrix(solver_nodes(run.built.sem), solver_weights(run.prob.p), points)
+    px, py = element_points(xs[:, 1], hx, ys[:, 1], hy, points)
+    nelem, m = length(hx), length(points)
+    return function (values, columns, time)
+        found = Matrix{Float64}(undef, length(px), size(values, 4))
+        solver_exact_solution!(exact, found, px, py, time, lo, hi, periodic)
+        out = Matrix{Float64}(undef, nelem, length(columns))
+        for (c, v) in enumerate(columns)
+            out[:, c] = true_error_values(values[:, :, :, v], reshape(found[:, v], nelem, m, m),
+                                          lift, weights, hx, hy)
+        end
+        return out
+    end
+end
+
+# The glue's own auxiliary fields, in the order `describe()` lists them.
+register_aux_field!("true_error", true_error_of_run, solver_has_exact)

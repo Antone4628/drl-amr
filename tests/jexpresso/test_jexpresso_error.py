@@ -75,7 +75,7 @@ class Text:
 
 
 class ErrorGlue:
-    """The glue's eleven functions: compute_error makes one matrix per name and moves nothing.
+    """The glue's twelve functions: compute_error makes one matrix per name and moves nothing.
 
     Matrix `ind_x` holds 1 + position in its first column and `ind_y` ten
     times that; a second column, under per_variable, holds the first doubled.
@@ -148,6 +148,9 @@ class ErrorGlue:
 
     def step_interval(self, run):
         return types.SimpleNamespace(time=0.5, n_substeps=20, dt=0.025)
+
+    def aux_names(self):
+        return ()
 
     def handles(self) -> dict:
         return {name: getattr(self, name) for name in session.GLUE_NAMES}

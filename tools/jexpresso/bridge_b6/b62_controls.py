@@ -72,7 +72,7 @@ EQUATIONS = "AdvDiff"
 # Written here and not read from the glue: git's tree hash of the case
 # directory, and per mesh the file, git's blob hash of it, whether each axis
 # is periodic and B6.1's control lines, which hold the pins.
-TREE = "21975615b8eb336ce32e3a6f055ebdf9e22c6b7f"
+TREE = "124c19d32eeffa453e4896b11ac6efc0c4b926b6"
 B61 = Path.home() / "projects/jx/evidence/2026-12-16_b61_advance"
 MESHES = {
     "periodic": ("gate2d_4x4_periodic_native.msh", "79072abf9e7a58d37833bc038737ba9ddb9bf53e",

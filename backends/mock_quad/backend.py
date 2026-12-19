@@ -96,6 +96,7 @@ class MockQuadBackend:
             max_level=grid.max_level,
             indicators=INDICATORS,
             reductions=REDUCTIONS,
+            aux_fields=AUX_FIELDS,
             ic_params={
                 "x0": (grid.lo[0], grid.hi[0]),
                 "y0": (grid.lo[1], grid.hi[1]),

@@ -82,7 +82,7 @@ const B41_MESHES = Dict(
     "walled" => (file="gate2d_4x4_walled.msh", blob="0d1ec56bcb456496855d1855a6d19374e0e898af"),
 )
 const B41_CASE = "advection2d_dg_bridge"
-const B41_TREE = "21975615b8eb336ce32e3a6f055ebdf9e22c6b7f"
+const B41_TREE = "124c19d32eeffa453e4896b11ac6efc0c4b926b6"
 const B41_MESH = get(ENV, "B41_MESH", "")
 const B41_CASES = get(ENV, "B41_CASES", "")
 # Addresses, as fractions of the domain: B3.2's control's.

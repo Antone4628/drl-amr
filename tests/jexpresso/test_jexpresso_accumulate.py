@@ -66,7 +66,7 @@ def strip_mesh(epoch: int, time: float) -> types.SimpleNamespace:
 
 
 class AccumulateGlue:
-    """The glue's eleven functions: step_interval records what it is handed and returns a whole record."""
+    """The glue's twelve functions: step_interval records what it is handed and returns a whole record."""
 
     def __init__(self) -> None:
         self.calls: list[str] = []
@@ -135,6 +135,9 @@ class AccumulateGlue:
             n_samples=np.int64(STEPS + 1 if acc else 0),
             mass=np.array([3.25]),
         )
+
+    def aux_names(self):
+        return ()
 
     def handles(self) -> dict:
         return {name: getattr(self, name) for name in session.GLUE_NAMES}

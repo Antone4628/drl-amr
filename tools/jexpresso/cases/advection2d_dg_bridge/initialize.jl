@@ -1,3 +1,24 @@
+# The pulse of the bridge's case, written once. The initial condition below
+# and the exact solution in user_analytic.jl both call these functions, so the
+# two cannot drift apart.
+#
+# The pulse is A * exp(-((x - xc)/sx)^2) * exp(-((y - yc)/sy)^2), with xc the
+# middle of the domain on x. Each factor is a function of one coordinate, so
+# the exact solution on a periodic domain is a product of two sums over images.
+bridge_pulse_parameters() = (yc = 8.0, sx = 1.0, sy = 1.0, A = 1.0)
+
+function bridge_profile_x(x, xc)
+    p = bridge_pulse_parameters()
+    return exp(-((x - xc)/p.sx)^2)
+end
+
+function bridge_profile_y(y)
+    p = bridge_pulse_parameters()
+    return exp(-((y - p.yc)/p.sy)^2)
+end
+
+bridge_pulse(x, y, xc) = bridge_pulse_parameters().A*bridge_profile_x(x, xc)*bridge_profile_y(y)
+
 function initialize(SD::NSD_2D, PT, mesh::St_mesh, inputs, OUTPUT_DIR::String, TFloat)
     """
 
@@ -16,30 +37,25 @@ function initialize(SD::NSD_2D, PT, mesh::St_mesh, inputs, OUTPUT_DIR::String, T
     #---------------------------------------------------------------------------------
     if (inputs[:backend] == CPU())
         xc = (maximum(mesh.x) + minimum(mesh.x))/2
-        yc = 8.0 #m
-        sx = 1.0
-        sy = 1.0
-        A = 1.0
         for iel_g = 1:mesh.nelem
             for j=1:mesh.ngl, i=1:mesh.ngl
 
                 ip = mesh.connijk[iel_g,i,j]
                 x, y = mesh.x[ip], mesh.y[ip]
 
-                a1 = -((x - xc)/sx)^2
-                a2 = -((y - yc)/sy)^2
-                q.qn[ip,1] = A*exp(a1)*exp(a2)
+                q.qn[ip,1] = bridge_pulse(x, y, xc)
 
              #Store initial background state for plotting and analysis of pertuebations
                 q.qe[ip,1] = 0.0
             end
         end
     else
+        p = bridge_pulse_parameters()
         xc = TFloat((maximum(mesh.x) + minimum(mesh.x))/2)
-        yc = TFloat(8.0)
-        sx = TFloat(1.0)
-        sy = TFloat(1.0)
-        A = TFloat(1.0)
+        yc = TFloat(p.yc)
+        sx = TFloat(p.sx)
+        sy = TFloat(p.sy)
+        A = TFloat(p.A)
         k = initialize_gpu!(inputs[:backend])
         k(q.qn, q.qe, mesh.x, mesh.y, xc, yc, sx, sy, A; ndrange = (mesh.npoin))
     end

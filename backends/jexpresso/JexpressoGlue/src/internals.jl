@@ -22,6 +22,8 @@
 # Built for the interval accumulators (B6.2): a sampling callback of the glue's
 # own, from the solver's callback types, and its join with the output callback.
 # Read for the interval's mass (B6.3): the parameters' diagonal mass matrix.
+# Reached for the contract's true error (B6.4): the loaded case's exact
+# solution, by its name, and the integrator's time at a sample.
 
 "The root directory of the Jexpresso source this process loaded."
 jexpresso_root() = pkgdir(Jexpresso)
@@ -393,10 +395,11 @@ end
 """
     solver_sampling_callback(sample!, cadence)
 
-A callback that hands the integrator's state to `sample!` after every
-`cadence`-th accepted step of the solve it is given to. The steps are counted
-here, from 1 at the solve's first step, so one callback serves one solve.
-`sample!` takes the state vector and must not write it.
+A callback that hands the integrator's state and its time to `sample!` after
+every `cadence`-th accepted step of the solve it is given to. The steps are
+counted here, from 1 at the solve's first step, so one callback serves one
+solve. `sample!` takes the state vector and the time that state is at, and
+must not write the state.
 
 The state is marked not modified after a sample, so the integrator
 re-evaluates nothing, and the callback saves no point, so the solution a
@@ -413,7 +416,7 @@ function solver_sampling_callback(sample!, cadence::Integer)
         return steps[] % cadence == 0
     end
     function affect!(integrator)
-        sample!(integrator.u)
+        sample!(integrator.u, Float64(integrator.t))
         Jexpresso.u_modified!(integrator, false)
         return nothing
     end
@@ -855,4 +858,41 @@ function forest_dry_run(model, flags::Vector{Cint})
     written ||
         error("The model's forest does not point at the flags after the call; the realized flags are not in them.")
     return leaves
+end
+
+
+# --- The case's exact solution, for the contract's true error ---------------------
+# A case that has an exact solution defines `user_exact_solution!` in its
+# `user_analytic.jl`, which the loader includes with the case's other files
+# (bridge roadmap B6.4). The name is the glue's own convention: the solver
+# reads that file for another function, which its plotting overlays, and does
+# nothing with this one. The function is fetched once for an interval and
+# called at every sample: `solver_owns` lists every name of the solver's
+# module, which is too much to do at each sample.
+
+"Whether the loaded case defines an exact solution."
+solver_has_exact() = solver_owns(:user_exact_solution!)
+
+"The loaded case's exact solution, as a function. Refused: a case that defines none."
+function solver_exact_function()
+    solver_has_exact() ||
+        error("The loaded case defines no user_exact_solution!; it has no exact solution to compare a solution with.")
+    return solver_value(:user_exact_solution!)
+end
+
+"""
+    solver_exact_solution!(exact, out, x, y, time, lo, hi, periodic)
+
+Fill `out`, one row per point and one column per variable, with the exact
+solution at the points `(x[k], y[k])` and at `time`, by the case's function
+`exact` (`solver_exact_function`). `lo` and `hi` are the domain's corners and
+`periodic` says which axes wrap. Returns `out`.
+
+The call goes through `invokelatest`, as every call of a case's function
+does: the case's files were included after this package was compiled.
+"""
+function solver_exact_solution!(exact, out::Matrix{Float64}, x::Vector{Float64}, y::Vector{Float64},
+                                time::Real, lo, hi, periodic)
+    Base.invokelatest(exact, out, x, y, Float64(time), lo, hi, periodic)
+    return out
 end

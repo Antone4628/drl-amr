@@ -66,7 +66,7 @@ def strip_mesh(epoch: int, time: float) -> types.SimpleNamespace:
 
 
 class AdvanceGlue:
-    """The glue's eleven functions: step_interval moves the clock by T and raises no epoch."""
+    """The glue's twelve functions: step_interval moves the clock by T and raises no epoch."""
 
     def __init__(self) -> None:
         self.calls: list[str] = []
@@ -136,6 +136,9 @@ class AdvanceGlue:
             n_samples=np.int64(0),
             mass=np.array([MASS]),
         )
+
+    def aux_names(self):
+        return ()
 
     def handles(self) -> dict:
         return {name: getattr(self, name) for name in session.GLUE_NAMES}

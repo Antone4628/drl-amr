@@ -3,8 +3,9 @@
 # applied to the mesh (B3.1; the solver contract v2, sections 5.2, 5.3 and
 # 6.2), the same round predicted with no mesh built (B4.1; section 6.2), the
 # error indicators computed by name (B5.1; section 6.2) and one remesh
-# interval advanced (B6.1; section 6.2), with the named indicators' maxima
-# over it (B6.2) and each variable's mass at its end (B6.3).
+# interval advanced (B6.1; section 6.2), with the named indicators' maxima over
+# it (B6.2), each variable's mass at its end (B6.3) and the auxiliary fields,
+# the true error among them, folded over the same samples (B6.4).
 #
 # A verb is what raises the contract's `mesh_epoch`. The loop's own functions
 # (`start_run`, `advance!`, `adapt!`, `replay!`) never do, so a run driven
@@ -303,18 +304,64 @@ function check_cadence(cadence)
 end
 
 """
+    interval_readers(run, names)
+
+The readers of the auxiliary fields among `names`, by name, each prepared
+once for the interval `run` is about to advance over (`prepare_aux_field`). A
+name an indicator has is left out, and so is a name nothing has: both go to
+`reduce_errors`, which refuses the second.
+
+Refused: an auxiliary field the loaded case does not offer.
+"""
+function interval_readers(run::RunningCase, names)
+    readers = Dict{String,Any}()
+    registered = indicator_names()
+    for name in names
+        (name in registered || haskey(readers, name) || !is_aux_name(name)) && continue
+        readers[name] = prepare_aux_field(name, run)
+    end
+    return readers
+end
+
+"""
+    interval_sample(run, u, time, names, readers, reduction)
     interval_sample(run, u, names, reduction)
 
-The named indicators on the state `u`, on the mesh and the parameters of the
-problem `run` holds: `compute_error`'s reading, of a state that need not be
-`run.u`. Inside a solve `u` is the integrator's state and `run.u` is still
-the interval's start. Nothing the run holds is written.
+The named fields on the state `u`, which is at `time`, on the mesh and the
+parameters of the problem `run` holds: one matrix per name, in the order of
+`names`. A name with a reader in `readers` is an auxiliary field and is read
+by it, at `time`. Every other name is an indicator, read as `compute_error`
+reads it. `u` need not be `run.u`: inside a solve it is the integrator's
+state, and `run.u` and `run.time` are still the interval's start. Nothing the
+run holds is written.
+
+With no reader the result is `reduce_errors`'s own, which is what the method
+with no time and no readers returns.
 """
-function interval_sample(run::RunningCase, u, names, reduction)
+function interval_sample(run::RunningCase, u, time, names, readers, reduction)
     nvar = solver_nvar(run.prob.p)
     values = solution_values(u, run_mesh(run), nvar)
-    return reduce_errors(names, String(reduction), values, run; scalar_variable=nvar == 1 ? 1 : nothing)
+    declared = nvar == 1 ? 1 : nothing
+    plain = String[name for name in names if !haskey(readers, name)]
+    read = reduce_errors(plain, String(reduction), values, run; scalar_variable=declared)
+    isempty(readers) && return read
+    columns = reduction_columns(String(reduction), nvar, declared)
+    out = Matrix{Float64}[]
+    next = 1
+    for name in names
+        if haskey(readers, name)
+            got = readers[name](values, columns, time)
+            push!(out, check_aux_values(name, got, size(values, 1), length(columns)))
+        else
+            push!(out, read[next])
+            next += 1
+        end
+    end
+    return out
 end
+
+interval_sample(run::RunningCase, u, names, reduction) =
+    interval_sample(run, u, run.time, names, Dict{String,Any}(), reduction)
 
 """
     step_interval(run, accumulate, reduction, cadence)
@@ -334,6 +381,13 @@ state. `reduction` chooses the columns as it does for `compute_error`. With
 no name, nothing is sampled and the solve runs with the output callback
 alone, which is what the one-argument method does.
 
+A name in `accumulate` may also be an auxiliary field the loaded case offers
+(`aux_names`), such as `true_error`. It is folded over the same samples, each
+read at the time its state is at: the run's time before and after the solve,
+and the integrator's own time inside it. The contract keeps such a field out
+of `acc`, and that is the adapter's to do: here every name comes back in
+`acc`, in the order asked.
+
 When the problem the run holds does not start at the run's time, which is an
 interval with no round since the last one, the problem is posed again on the
 same mesh (`repose!`) before the advance. After a round the problem that
@@ -350,7 +404,8 @@ Refused, with nothing changed: a replaced or a broken run; a run that has
 reached the deck's end time; the names given as one text; what
 `check_cadence` refuses; a reduction that is not registered; and what
 `reduce_errors` refuses of the first sample, a name that is not registered
-among it. A solve that throws, or that stops on a state that is not finite,
+among it. An auxiliary field the loaded case does not offer is refused too.
+A solve that throws, or that stops on a state that is not finite,
 and an indicator that throws inside the solve, are not handled here.
 """
 function step_interval(run::RunningCase, accumulate, reduction, cadence)
@@ -365,11 +420,13 @@ function step_interval(run::RunningCase, accumulate, reduction, cadence)
     kept = Ref(Matrix{Float64}[])
     samples = Ref(0)
     sampler = nothing
+    readers = Dict{String,Any}()
     if !isempty(names)
-        kept[] = fold_errors(kept[], interval_sample(run, run.u, names, reduction))
+        readers = interval_readers(run, names)
+        kept[] = fold_errors(kept[], interval_sample(run, run.u, run.time, names, readers, reduction))
         samples[] = 1
-        sampler = solver_sampling_callback(every) do u
-            kept[] = fold_errors(kept[], interval_sample(run, u, names, reduction))
+        sampler = solver_sampling_callback(every) do u, t
+            kept[] = fold_errors(kept[], interval_sample(run, u, t, names, readers, reduction))
             samples[] += 1
         end
     end
@@ -377,7 +434,7 @@ function step_interval(run::RunningCase, accumulate, reduction, cadence)
     solution = advance!(run; sampler=sampler)
     steps = solver_steps(solution)
     if !isempty(names) && steps % every != 0
-        kept[] = fold_errors(kept[], interval_sample(run, run.u, names, reduction))
+        kept[] = fold_errors(kept[], interval_sample(run, run.u, run.time, names, readers, reduction))
         samples[] += 1
     end
     params = run.prob.p

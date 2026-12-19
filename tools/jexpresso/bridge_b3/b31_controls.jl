@@ -51,7 +51,7 @@ const B31_MESHES = Dict(
     "channel" => (file="gate2d_4x4_channel_native.msh", blob="dc462d1d17d2d52794c500a407bdec8823d45c0f"),
 )
 const B31_BRIDGE_CASE = "advection2d_dg_bridge"
-const B31_BRIDGE_TREE = "21975615b8eb336ce32e3a6f055ebdf9e22c6b7f"
+const B31_BRIDGE_TREE = "124c19d32eeffa453e4896b11ac6efc0c4b926b6"
 const B31_LEVEL1_CASE = "advection2d_dg_insolve_native"
 const B31_LEG = get(ENV, "B31_LEG", "")
 const B31_MESH = get(ENV, "B31_MESH", "")

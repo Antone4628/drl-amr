@@ -46,6 +46,8 @@ class BackendInfo:
         ic_params: The initial condition's parameters, name -> (low, high).
             reset takes one float per name, within its bounds.
         optional_verbs: Which of OPTIONAL_VERBS this backend implements.
+        aux_fields: Names of the training-only fields step_interval accepts
+            in aux, beside the indicators. Empty when the backend offers none.
     """
 
     ndim: int
@@ -55,6 +57,7 @@ class BackendInfo:
     reductions: tuple[str, ...]
     ic_params: Mapping[str, tuple[float, float]]
     optional_verbs: frozenset[str]
+    aux_fields: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         """Check the dimension, the verb names and the parameter bounds."""

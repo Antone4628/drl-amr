@@ -9,8 +9,9 @@ which predicts that round with no mesh built (B4.1) and which describe()
 lists as an optional verb (B4.2), compute_error, which returns the glue's
 registered indicators by name under one of its two reductions (B5.1), and
 step_interval, which advances one remesh interval (B6.1) and returns an
-IntervalReport with the named indicators' maxima over it (B6.2) and each
-variable's mass at its end (B6.3). The other two raise NotImplementedError:
+IntervalReport with the named indicators' maxima over it (B6.2), each
+variable's mass at its end (B6.3) and, in aux, the training-only fields the
+case offers, the true error among them (B6.4). The other two raise NotImplementedError:
 get_snapshot until its phase builds it, and reinitialize_ic, which this
 backend does not offer. The private _advance and _accumulated are
 step_interval with fewer returns, kept for the probes of B6.1 and B6.2.
@@ -114,9 +115,10 @@ class JexpressoBackend:
     """SolverBackend over one Jexpresso case, loaded by the glue.
 
     The constructor loads the case, builds its mesh and starts it once, and
-    reads nvar and max_level from that start and the indicators' and the
-    reductions' names from the glue, so describe() needs no reset and calls
-    nothing. That first start is not an episode: get_state raises until reset.
+    reads nvar and max_level from that start and the indicators', the
+    reductions' and the auxiliary fields' names from the glue, so describe()
+    needs no reset and calls nothing.
+    That first start is not an episode: get_state raises until reset.
 
     Args:
         glue: The glue's functions by name, as session.glue_handles()
@@ -155,12 +157,14 @@ class JexpressoBackend:
         self._run = self._glue["start_run"](built)
         first = self._glue["mesh_state"](self._run)
         indicators, reductions = self._glue["error_names"]()
+        aux_fields = self._glue["aux_names"]()
         self._info = BackendInfo(
             ndim=int(first.ndim),
             nvar=int(first.nvar),
             max_level=int(first.max_level),
             indicators=tuple(str(name) for name in indicators),
             reductions=tuple(str(name) for name in reductions),
+            aux_fields=tuple(str(name) for name in aux_fields),
             ic_params={},
             optional_verbs=frozenset({"dry_run"}),
         )
@@ -323,12 +327,14 @@ class JexpressoBackend:
         acc is the maximum over the interval's samples of each indicator named
         in accumulate: the state the interval starts from, the state after
         every cadence-th solver step, and always the state after the last.
-        aux names registered indicators too, accumulated over the same samples
-        and returned apart, as AuxFields. true_error is not a name yet (bridge
-        roadmap B6.4). mass is each variable's total at the report's time,
-        read once, after the advance. One call of the glue serves every name.
-        mesh_epoch does not rise. An interval with no round since the last one
-        is legal: the glue poses its problem again.
+        aux names training-only fields: a registered indicator, or a field
+        describe() lists in aux_fields, such as true_error where the case has
+        an exact solution. They are accumulated over the same samples and
+        returned apart, as AuxFields. A field of aux_fields is refused in
+        accumulate: it is never part of acc. mass is each variable's total at
+        the report's time, read once, after the advance. One call of the glue
+        serves every name. mesh_epoch does not rise. An interval with no round
+        since the last one is legal: the glue poses its problem again.
 
         Not built yet: a frame written during the interval is not returned as
         a snapshot (B8), and a solve that throws or a state that is not finite
@@ -344,18 +350,19 @@ class JexpressoBackend:
 
         Raises:
             RuntimeError: If no episode has begun.
-            ValueError: If a name of accumulate or of aux, or the reduction,
-                is not one describe() lists, or cadence is not an integer of
-                at least 1. The glue is not called.
+            ValueError: If a name of accumulate is not an indicator
+                describe() lists, a name of aux is neither an indicator nor
+                one of its aux_fields, the reduction is not one it lists, or
+                cadence is not an integer of at least 1. The glue is not
+                called.
         """
         if not self._episode:
             raise RuntimeError("no episode: call reset first")
+        allowed = {"accumulate": self._info.indicators, "aux": self._info.indicators + self._info.aux_fields}
         for label, asked in (("accumulate", accumulate), ("aux", aux)):
-            unknown = [name for name in asked if name not in self._info.indicators]
+            unknown = [name for name in asked if name not in allowed[label]]
             if unknown:
-                raise ValueError(
-                    f"{label}: unknown names {unknown}, expected names from {list(self._info.indicators)}"
-                )
+                raise ValueError(f"{label}: unknown names {unknown}, expected names from {list(allowed[label])}")
         if reduction not in self._info.reductions:
             raise ValueError(f"reduction: {reduction!r}, expected one of {list(self._info.reductions)}")
         if isinstance(cadence, bool) or not isinstance(cadence, int | np.integer) or cadence < 1:

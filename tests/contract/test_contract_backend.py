@@ -225,3 +225,22 @@ def test_return_annotation_is_ignored():
     def builder(state: SolverState) -> AuxFields: ...
 
     assert training_only_params(builder) == []
+
+
+# --- The auxiliary fields (bridge roadmap B6.4) ----------------------------
+
+def test_backend_info_lists_no_auxiliary_field_unless_given():
+    assert BackendInfo(**info_fields()).aux_fields == ()
+
+
+def test_backend_info_carries_the_auxiliary_fields():
+    info = BackendInfo(**info_fields(), aux_fields=("true_error",))
+    assert info.aux_fields == ("true_error",)
+
+
+def test_the_mock_publishes_true_error_apart_from_its_indicators():
+    from backends.mock_quad.backend import MockQuadBackend
+
+    info = MockQuadBackend(nx=2, ny=2).describe()
+    assert info.aux_fields == ("true_error",)
+    assert "true_error" not in info.indicators
