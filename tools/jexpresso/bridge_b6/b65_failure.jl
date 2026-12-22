@@ -251,7 +251,7 @@ function b65_broken(label, run, time, epoch)
     hold = zeros(Int8, Int(run.prob.p.mesh.nelem))
     calls = (() -> G.mesh_state(run), () -> G.compute_error(run, B62_NAMES, "scalar"),
              () -> G.apply_marks(run, hold), () -> G.dry_run(run, hold), () -> G.step_interval(run))
-    refused = count(f -> occursin("failed inside the solver", b31_thrown(f)), calls)
+    refused = count(f -> occursin("threw inside the solver", b31_thrown(f)), calls)
     b31_check("F5", refused == 5, String(label), "the_five_verbs_refuse_the_broken_run", refused)
     read = Dict(G.run_summary(run))["time"]
     b31_check("F5", read == string(Float64(time)) && G.mesh_epoch() == Int(epoch), String(label),

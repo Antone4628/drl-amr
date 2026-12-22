@@ -112,7 +112,7 @@ function check_current(run::RunningCase)
     run === CURRENT_RUN[] ||
         error("This run was replaced by a later start in this process; JexpressoGlue works on the last run started.")
     run === BROKEN_RUN[] &&
-        error("An adapt or a segment of this run failed inside the solver, and what the solver holds for it is not known to be whole; reset_run begins a new episode.")
+        error("An adapt or a segment of this run threw inside the solver or did not end whole, and what the solver holds for it is not known to be whole; reset_run begins a new episode.")
     return nothing
 end
 
