@@ -139,6 +139,9 @@ class SolverBackend(Protocol):
         complete families only, then balance; one level per call; ineligible
         marks ignored. The solution is transferred. mesh_epoch rises by one;
         time does not advance. A round of all HOLD still adapts and rebuilds.
+
+        Raises:
+            BackendFailure: If the solver's rebuild throws.
         """
 
     def step_interval(
