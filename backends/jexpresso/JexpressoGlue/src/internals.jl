@@ -24,6 +24,7 @@
 # Read for the interval's mass (B6.3): the parameters' diagonal mass matrix.
 # Reached for the contract's true error (B6.4): the loaded case's exact
 # solution, by its name, and the integrator's time at a sample.
+# Read for the contract's failure (B6.5): the return code of a solve, as text.
 
 "The root directory of the Jexpresso source this process loaded."
 jexpresso_root() = pkgdir(Jexpresso)
@@ -260,6 +261,16 @@ end
 
 "The steps a solve took: the integrator's own count of accepted steps."
 solver_steps(solution) = Int(solution.stats.naccept)
+
+"""
+The return code a solve ended with, as text: `Success` for a segment that ran
+to its end, `Unstable` when the check for a state that is not finite stopped
+it. It is read for a failure's message and never judged. The integrator runs
+that check before every step but the first and not after the last, so a
+segment can end on `Success` with a state that is not finite (bridge B6.5's
+control).
+"""
+solver_return_code(solution) = string(solution.retcode)
 
 """
 A later segment's problem over `span`, on parameters that exist already:

@@ -5,7 +5,9 @@
 # error indicators computed by name (B5.1; section 6.2) and one remesh
 # interval advanced (B6.1; section 6.2), with the named indicators' maxima over
 # it (B6.2), each variable's mass at its end (B6.3) and the auxiliary fields,
-# the true error among them, folded over the same samples (B6.4).
+# the true error among them, folded over the same samples (B6.4). An interval
+# or a round that fails inside the solver is thrown as a `RunFailure`, with
+# the run marked broken (B6.5; section 6.5, V7).
 #
 # A verb is what raises the contract's `mesh_epoch`. The loop's own functions
 # (`start_run`, `advance!`, `adapt!`, `replay!`) never do, so a run driven
@@ -144,16 +146,14 @@ not advance.
 Refused, with nothing changed: what `mesh_state` refuses, a replaced or a
 broken run among it, and what `solver_flags` refuses. A throw out of `adapt!`
 comes from the solver's rebuild: `mesh_epoch` does not move, the run is
-marked broken, and the next `reset_run` begins a new episode.
+marked broken and a `RunFailure` is thrown at stage `adapt`. The next
+`reset_run` begins a new episode.
 """
 function apply_marks(run::RunningCase, marks)
     state = mesh_state(run)
     flags = eligible_flags(solver_flags(marks, state.n_active), state.can_refine, state.can_coarsen)
-    try
+    guard_run(run, "adapt") do
         adapt!(run, flags)
-    catch
-        break_run!(run)
-        rethrow()
     end
     MESH_EPOCH[] += 1
     return run
@@ -304,6 +304,53 @@ function check_cadence(cadence)
 end
 
 """
+    check_interval_names(names)
+
+Throw unless every name is a registered indicator or an auxiliary field the
+loaded case offers. It is `step_interval`'s refusal of a name, made before
+anything is sampled, so that a name nobody registered is a refusal and never
+a failure. The texts are those `find_indicator` and `prepare_aux_field` give.
+"""
+function check_interval_names(names)
+    registered = indicator_names()
+    for name in names
+        name in registered && continue
+        if is_aux_name(name)
+            name in aux_names() ||
+                error("The loaded case does not offer the auxiliary field \"$name\"; the fields it offers are $(aux_names()).")
+        else
+            error("No indicator is registered under the name \"$name\"; the registered names are $(indicator_names()).")
+        end
+    end
+    return nothing
+end
+
+"""
+    check_state(u, time)
+
+Throw unless every entry of the state `u`, which is at `time`, is finite. It
+reads no run, so it can be handed a vector made by hand.
+"""
+function check_state(u::AbstractVector, time::Real)
+    bad = count(!isfinite, u)
+    bad == 0 ||
+        error("The state at time $(Float64(time)) is not finite: $bad of its $(length(u)) entries.")
+    return nothing
+end
+
+"""
+    check_masses(mass)
+
+Return `mass`, or throw unless every variable's mass is finite. It reads no
+run, so it can be handed a vector made by hand.
+"""
+function check_masses(mass::Vector{Float64})
+    bad = findfirst(!isfinite, mass)
+    bad === nothing || error("The mass of variable $bad is $(mass[bad]); a mass is finite.")
+    return mass
+end
+
+"""
     interval_readers(run, names)
 
 The readers of the auxiliary fields among `names`, by name, each prepared
@@ -333,12 +380,14 @@ parameters of the problem `run` holds: one matrix per name, in the order of
 by it, at `time`. Every other name is an indicator, read as `compute_error`
 reads it. `u` need not be `run.u`: inside a solve it is the integrator's
 state, and `run.u` and `run.time` are still the interval's start. Nothing the
-run holds is written.
+run holds is written. A state that is not finite is refused before any field
+reads it.
 
 With no reader the result is `reduce_errors`'s own, which is what the method
 with no time and no readers returns.
 """
 function interval_sample(run::RunningCase, u, time, names, readers, reduction)
+    check_state(u, time)
     nvar = solver_nvar(run.prob.p)
     values = solution_values(u, run_mesh(run), nvar)
     declared = nvar == 1 ? 1 : nothing
@@ -402,11 +451,15 @@ interval's start.
 
 Refused, with nothing changed: a replaced or a broken run; a run that has
 reached the deck's end time; the names given as one text; what
-`check_cadence` refuses; a reduction that is not registered; and what
-`reduce_errors` refuses of the first sample, a name that is not registered
-among it. An auxiliary field the loaded case does not offer is refused too.
-A solve that throws, or that stops on a state that is not finite,
-and an indicator that throws inside the solve, are not handled here.
+`check_cadence` refuses; a reduction that is not registered, or one the
+solution's variables do not allow; and what `check_interval_names` refuses.
+
+Everything after those checks is a failure: the run is marked broken, a
+`RunFailure` names the stage, and the next `reset_run` begins a new episode.
+The stages are `start` (a start state that is not finite, or a reader or the
+start sample that throws), `solve` and `segment` (`advance!`'s, a sample
+inside the solve among the first), `last sample` and `mass` (a mass that is
+not finite).
 """
 function step_interval(run::RunningCase, accumulate, reduction, cadence)
     check_current(run)
@@ -417,14 +470,21 @@ function step_interval(run::RunningCase, accumulate, reduction, cadence)
     every = check_cadence(cadence)
     String(reduction) in REDUCTIONS ||
         error("The reduction is \"$reduction\"; the registered reductions are $(collect(REDUCTIONS)).")
+    check_interval_names(names)
+    nvar = solver_nvar(run.prob.p)
+    isempty(names) || reduction_columns(String(reduction), nvar, nvar == 1 ? 1 : nothing)
     kept = Ref(Matrix{Float64}[])
     samples = Ref(0)
-    sampler = nothing
-    readers = Dict{String,Any}()
-    if !isempty(names)
-        readers = interval_readers(run, names)
-        kept[] = fold_errors(kept[], interval_sample(run, run.u, run.time, names, readers, reduction))
+    readers = guard_run(run, "start") do
+        check_state(run.u, run.time)
+        isempty(names) && return Dict{String,Any}()
+        found = interval_readers(run, names)
+        kept[] = fold_errors(kept[], interval_sample(run, run.u, run.time, names, found, reduction))
         samples[] = 1
+        return found
+    end
+    sampler = nothing
+    if !isempty(names)
         sampler = solver_sampling_callback(every) do u, t
             kept[] = fold_errors(kept[], interval_sample(run, u, t, names, readers, reduction))
             samples[] += 1
@@ -434,11 +494,15 @@ function step_interval(run::RunningCase, accumulate, reduction, cadence)
     solution = advance!(run; sampler=sampler)
     steps = solver_steps(solution)
     if !isempty(names) && steps % every != 0
-        kept[] = fold_errors(kept[], interval_sample(run, run.u, run.time, names, readers, reduction))
-        samples[] += 1
+        guard_run(run, "last sample") do
+            kept[] = fold_errors(kept[], interval_sample(run, run.u, run.time, names, readers, reduction))
+            samples[] += 1
+        end
     end
     params = run.prob.p
-    mass = solution_masses(run.u, solver_mass_matrix(params), solver_nvar(params))
+    mass = guard_run(run, "mass") do
+        check_masses(solution_masses(run.u, solver_mass_matrix(params), solver_nvar(params)))
+    end
     return IntervalRecord(time=run.time, n_substeps=steps, dt=Float64(run.steps[end]),
                           acc=kept[], n_samples=samples[], mass=mass)
 end

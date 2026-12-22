@@ -18,8 +18,11 @@
 # every segment is solved by one call, where `time_loop!` has one for the
 # first segment and another for the rest (bridge roadmap B6.1). A verb may
 # hand `advance!` a sampler of the glue's own, which runs beside the output
-# callback and changes no state (bridge roadmap B6.2). Run the regression
-# after any change to this file and after every rebase of the solver.
+# callback and changes no state (bridge roadmap B6.2). A segment whose solve
+# throws, or that does not end on its span's end with a finite state, is
+# never taken: the run is marked broken and a `RunFailure` is thrown (bridge
+# roadmap B6.5). Run the regression after any change to this file and after
+# every rebase of the solver.
 #
 # This file names no solver internal: every reach is a function of
 # internals.jl.
@@ -92,7 +95,7 @@ end
 const RUN_STARTED = Ref(false)
 "The run this process is on: the last one started. A later start replaces it."
 const CURRENT_RUN = Ref{Union{Nothing,RunningCase}}(nothing)
-"The run whose last adapt threw inside the solver, or `nothing`. A later start clears it."
+"The run that failed inside the solver, or `nothing`. A later start clears it."
 const BROKEN_RUN = Ref{Union{Nothing,RunningCase}}(nothing)
 
 """
@@ -101,15 +104,15 @@ const BROKEN_RUN = Ref{Union{Nothing,RunningCase}}(nothing)
 Throw unless `run` is the run this process is on and is whole. A start with
 `again=true` replaces the run before it. The two share one `inputs` and one
 output directory, so the replaced run is refused wherever it could read or
-write either. A run that `break_run!` marked is refused too: an adapt of it
-threw inside the solver, and nothing here knows what the solver was left
-holding.
+write either. A run that `break_run!` marked is refused too: an adapt or a
+segment of it failed inside the solver, and nothing here knows what the
+solver was left holding.
 """
 function check_current(run::RunningCase)
     run === CURRENT_RUN[] ||
         error("This run was replaced by a later start in this process; JexpressoGlue works on the last run started.")
     run === BROKEN_RUN[] &&
-        error("An adapt of this run threw inside the solver, and what the solver holds for it is not known to be whole; reset_run begins a new episode.")
+        error("An adapt or a segment of this run failed inside the solver, and what the solver holds for it is not known to be whole; reset_run begins a new episode.")
     return nothing
 end
 
@@ -117,12 +120,90 @@ end
     break_run!(run)
 
 Mark `run` broken, so that `check_current` refuses it from here on. Called
-when an adapt throws after the solver's rebuild has begun. The next start
-clears the mark.
+when an adapt throws after the solver's rebuild has begun, and when a segment
+or a sample of an interval fails. The next start clears the mark.
 """
 function break_run!(run::RunningCase)
     BROKEN_RUN[] = run
     return nothing
+end
+
+"""
+A run that could not go on: a solve threw, a segment did not end whole, a
+sample or a mass was not finite, or an adapt threw inside the solver. `stage`
+says where (`start`, `solve`, `segment`, `last sample`, `mass` or `adapt`),
+`time` is the run's time when it failed and `detail` is the cause in words.
+The run it is thrown for is marked broken. It is the one exception the Python
+adapter turns into the contract's `BackendFailure` (the solver contract v2,
+section 6.5, V7).
+"""
+struct RunFailure <: Exception
+    stage::String
+    time::Float64
+    detail::String
+end
+
+Base.showerror(io::IO, failure::RunFailure) =
+    print(io, "The run failed at stage \"", failure.stage, "\", at time ", failure.time, ": ", failure.detail)
+
+"""
+    failure_message(exception)
+
+The text of a `RunFailure`, or `nothing` for anything else. The adapter hands
+it the Julia exception a failed call carried, to tell a failure, which ends
+an episode, from a refusal or a bug, which it lets through.
+"""
+failure_message(exception) = exception isa RunFailure ? sprint(showerror, exception) : nothing
+
+"The first line of an exception's text, for a failure's detail."
+cause_text(err) = String(first(split(sprint(showerror, err), "\n")))
+
+"""
+    fail_run!(run, stage, detail)
+
+Mark `run` broken and throw a `RunFailure` at `stage`, with the run's time.
+"""
+function fail_run!(run::RunningCase, stage::AbstractString, detail::AbstractString)
+    break_run!(run)
+    throw(RunFailure(String(stage), run.time, String(detail)))
+end
+
+"""
+    guard_run(f, run, stage)
+
+Call `f()` and return what it returns. A throw out of it marks `run` broken
+and becomes a `RunFailure` at `stage`. A `RunFailure` passes through as it
+is. An interrupt marks the run broken and passes through as an interrupt: it
+is the user's, and it must not read as a failure that only ends an episode.
+"""
+function guard_run(f, run::RunningCase, stage::AbstractString)
+    try
+        return f()
+    catch err
+        err isa RunFailure && rethrow()
+        break_run!(run)
+        err isa InterruptException && rethrow()
+        throw(RunFailure(String(stage), run.time, cause_text(err)))
+    end
+end
+
+"""
+    segment_fault(t_end, t_span_end, u, return_code)
+
+What is wrong with a segment that a solve returned, in words, or `nothing`
+for a segment to take: one whose last time is the span's end by bits and
+whose last state is finite in every entry. `return_code` is the solver's, as
+text, and is only reported: a segment can end on `Success` with a state that
+is not finite. It reads no run, so it can be handed values made by hand.
+"""
+function segment_fault(t_end::Real, t_span_end::Real, u::AbstractVector, return_code::AbstractString)
+    short = Float64(t_end) !== Float64(t_span_end)
+    bad = count(!isfinite, u)
+    (short || bad > 0) || return nothing
+    reached = short ? "stopped at time $(Float64(t_end)) of a span that ends at $(Float64(t_span_end))" :
+                      "reached its span's end, $(Float64(t_span_end)),"
+    state = bad > 0 ? "$bad of its last state's $(length(u)) entries are not finite" : "its last state is finite"
+    return "The segment $reached with the return code $return_code; $state."
 end
 
 "The inputs of a run: the loaded case's own `Dict`."
@@ -202,6 +283,12 @@ sampler in one set. With none it is solved with the output callback alone,
 which is the call the replay makes. During the solve `run.u` and `run.time`
 are still the segment's start.
 
+A segment is taken only when it is whole. A throw out of the solve, the
+sampler's among them, marks the run broken and is thrown on as a
+`RunFailure` at stage `solve`. A solve that returns a segment
+`segment_fault` faults does the same at stage `segment`. In both cases
+`run.u` and `run.time` stay the segment's start.
+
 Refused: a run that is finished, and a problem that does not start at the
 run's time, which is a second `advance!` with neither an `adapt!` nor a
 `repose!` between.
@@ -215,7 +302,11 @@ function advance!(run::RunningCase; sampler=nothing)
     dt = solver_step(inputs, run_mesh(run))
     push!(run.steps, dt)
     callback = sampler === nothing ? run.callback : solver_join_callbacks(run.callback, sampler)
-    solution = solver_solve(run.prob, inputs, dt, callback)
+    solution = guard_run(run, "solve") do
+        solver_solve(run.prob, inputs, dt, callback)
+    end
+    fault = segment_fault(solution.t[end], run.prob.tspan[2], solution.u[end], solver_return_code(solution))
+    fault === nothing || fail_run!(run, "segment", fault)
     run.u = solution.u[end]
     run.time = Float64(solution.t[end])
     run.segments += 1

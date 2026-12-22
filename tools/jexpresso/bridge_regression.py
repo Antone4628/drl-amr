@@ -32,8 +32,9 @@ An item adds its own rows to `table()` and its comparisons to `comparisons()`
 in the commit that builds it. The commands are those of the run recipes
 (§8.36 and §8.37 in JEXPRESSO_RUN_RECIPES_BRIDGE_B5.md), row for row, with
 the items since: B6.1's control and four processes (the group b61), B6.2's
-(the group b62), B6.3's (the group b63) and B6.4's, with one process on a case
-that has no exact solution (the group b64).
+(the group b62), B6.3's (the group b63), B6.4's, with one process on a case
+that has no exact solution (the group b64), and B6.5's control and four
+processes, which make an interval fail on purpose (the group b65).
 """
 
 from __future__ import annotations
@@ -76,6 +77,7 @@ V61 = EV / "2026-12-16_b61_advance"
 V62 = EV / "2026-12-16_b62_accumulate"
 V63 = EV / "2026-12-17_b63_mass"
 V64 = EV / "2026-12-18_b64_true_error"
+V65 = EV / "2026-12-21_b65_failure"
 COMPILED = HOME / ".julia/compiled/v1.11/Jexpresso"
 PIN_PAIR = "0w0vX_BBDxZ"
 LP = f"@:{E}:{G}:@stdlib"
@@ -122,6 +124,7 @@ CTL64 = (
     r"^(expect|fact|ic|image|quad|nodal|bracket|series|acc|te|round|tail|kept|hand|time|record|result|refused"
     r"|sequence_done|exit)|ERROR|signal"
 )
+CTL65 = r"^(expect|fact|case|registry|mass|python|kept|record|result|refused|sequence_done|exit)|ERROR|signal"
 CHECKPOINT = (
     f"shasum -a 256 {C}/Project.toml {C}/Manifest.toml {C}/LocalPreferences.toml; "
     f"git -C {C} rev-parse --short=9 HEAD; git -C {C} status --short; "
@@ -298,6 +301,14 @@ def table() -> list[Row]:
     b62, b61 = (str(folder / "20_ctl_periodic_lines.txt") for folder in (V62, V61))
     env = (("B64_MODE", "none"), ("B64_MESH", "periodic"), ("B64_CASES", str(K)), ("B64_CASE_DIR", str(B)))
     rows.append(jl("b64_none", "b64", P6 / "b64_exact.jl", env + (("B64_B62", b62), ("B64_B61", b61)), checks=4))
+    for mesh, number, counts in (("periodic", 20, (154, 167)), ("walled", 21, (141, 154))):
+        control = f"b65_ctl_{mesh}"
+        rows.append(py(control, "b65", P6 / "b65_controls.py", ("--mesh", mesh, "--cases", K), host="ctl", lines=CTL65))
+        b62, b61 = (str(folder / f"{number}_ctl_{mesh}_lines.txt") for folder in (V62, V61))
+        env = (("B65_MESH", mesh), ("B65_CASES", str(K)), ("B65_B62", b62), ("B65_B61", b61))
+        rows.append(jl(f"b65_jl_{mesh}", "b65", P6 / "b65_failure.jl", env, checks=counts[0]))
+        args = ("--mesh", mesh, "--julia-file", P6 / "b65_failure.jl", "--cases", K, "--b62", b62, "--b61", b61)
+        rows.append(py(f"b65_py_{mesh}", "b65", P6 / "b65_adapter.py", args, checks=counts[1]))
     lint = ["backends/jexpresso", "tests/jexpresso", "tools/jexpresso/bridge_regression.py"]
     lint += sorted(f"tools/jexpresso/{p.name}" for p in TOOLS.glob("bridge_b[2-9]") if p.is_dir())
     rows += [
@@ -367,6 +378,13 @@ def comparisons() -> tuple[list[Compare], list[Leaves]]:
             Compare(f"b64_ctl_{mesh}", control64, V64 / f"{cn}_ctl_{mesh}_lines.txt"),
             Compare(f"b64_jl_{mesh}", ("interval", "acc", "true"), V64 / f"{jn}_exact_julia_{mesh}.txt"),
             Compare(f"b64_py_{mesh}", ("interval", "acc", "true"), V64 / f"{pn}_adapter_{mesh}.txt"),
+        ]
+    control65 = ("expect", "case", "registry", "mass", "python", "kept")
+    for jn, pn, cn, mesh in ((50, 54, 20, "periodic"), (51, 55, 21, "walled")):
+        out += [
+            Compare(f"b65_ctl_{mesh}", control65, V65 / f"{cn}_ctl_{mesh}_lines.txt"),
+            Compare(f"b65_jl_{mesh}", ("failure", "interval", "acc"), V65 / f"{jn}_failure_julia_{mesh}.txt"),
+            Compare(f"b65_py_{mesh}", ("failure", "interval", "acc"), V65 / f"{pn}_adapter_{mesh}.txt"),
         ]
     sums = V33 / "57_leaf_sums.txt"
     leaves = [

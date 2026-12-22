@@ -133,6 +133,9 @@ class FakeGlue:
     def aux_names(self):
         return ()
 
+    def failure_message(self, exception):
+        return None
+
     def handles(self) -> dict:
         return {name: getattr(self, name) for name in session.GLUE_NAMES}
 
@@ -339,10 +342,10 @@ def test_arrays_names_every_array_field_of_the_state():
 
 # --- session: the refusals that need no Julia ---------------------------------------
 
-def test_glue_names_are_the_twelve_the_backend_calls():
+def test_glue_names_are_the_thirteen_the_backend_calls():
     assert session.GLUE_NAMES == (
         "load_case", "build_mesh", "start_run", "reset_run", "mesh_state", "apply_marks", "adapt_report", "dry_run",
-        "error_names", "aux_names", "compute_error", "step_interval",
+        "error_names", "aux_names", "compute_error", "step_interval", "failure_message",
     )
 
 

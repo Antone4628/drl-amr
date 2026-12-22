@@ -152,6 +152,9 @@ class ErrorGlue:
     def aux_names(self):
         return ()
 
+    def failure_message(self, exception):
+        return None
+
     def handles(self) -> dict:
         return {name: getattr(self, name) for name in session.GLUE_NAMES}
 

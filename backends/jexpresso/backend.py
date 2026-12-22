@@ -11,7 +11,10 @@ registered indicators by name under one of its two reductions (B5.1), and
 step_interval, which advances one remesh interval (B6.1) and returns an
 IntervalReport with the named indicators' maxima over it (B6.2), each
 variable's mass at its end (B6.3) and, in aux, the training-only fields the
-case offers, the true error among them (B6.4). The other two raise NotImplementedError:
+case offers, the true error among them (B6.4).
+A round or an interval that fails inside the solver raises the contract's
+BackendFailure and ends the episode: every verb but describe and reset then
+raises until a reset (B6.5). The other two raise NotImplementedError:
 get_snapshot until its phase builds it, and reinitialize_ic, which this
 backend does not offer. The private _advance and _accumulated are
 step_interval with fewer returns, kept for the probes of B6.1 and B6.2.
@@ -32,7 +35,7 @@ from pathlib import Path
 
 import numpy as np
 
-from contract.backend import BackendInfo
+from contract.backend import BackendFailure, BackendInfo
 from contract.reports import AdaptReport, AuxFields, IntervalReport, PathSnapshot
 from contract.solver_contract import COARSEN, HOLD, REFINE
 from contract.state import SolverState
@@ -214,6 +217,30 @@ class JexpressoBackend:
             raise RuntimeError("no episode: call reset first")
         return to_contract(self._glue["mesh_state"](self._run))
 
+    def _call(self, name: str, *args):
+        """Call one of the glue's functions that can fail inside the solver.
+
+        When a round or an interval cannot complete, the glue marks its run
+        broken and throws its RunFailure. That arrives here as whatever error
+        the Julia bridge raises, carrying the Julia exception as its
+        ``exception``. The glue's failure_message says whether that is a
+        RunFailure. If it is, the episode is over and BackendFailure is raised
+        with its text. Any other error is a refusal or a bug, and is raised
+        as it came.
+
+        Raises:
+            BackendFailure: If the glue threw a RunFailure.
+        """
+        try:
+            return self._glue[name](*args)
+        except Exception as error:  # the Julia bridge's error class is not imported here
+            inner = getattr(error, "exception", None)
+            text = None if inner is None else self._glue["failure_message"](inner)
+            if text is None:
+                raise
+            self._episode = False
+            raise BackendFailure(str(text)) from error
+
     # --- The adapt -----------------------------------------------------------
 
     def apply_marks(self, marks: np.ndarray) -> tuple[SolverState, AdaptReport]:
@@ -231,12 +258,14 @@ class JexpressoBackend:
             RuntimeError: If no episode has begun.
             ValueError: If marks has the wrong shape, a non-integer dtype or
                 a value outside the vocabulary. Nothing is changed.
+            BackendFailure: If the solver's rebuild throws. The episode is
+                over, as after a failed interval.
         """
         if not self._episode:
             raise RuntimeError("no episode: call reset first")
         before = self._glue["mesh_state"](self._run)
         checked = check_marks(marks, int(before.n_active))
-        self._glue["apply_marks"](self._run, checked)
+        self._call("apply_marks", self._run, checked)
         after = self._glue["mesh_state"](self._run)
         record = self._glue["adapt_report"](before, after)
         return to_contract(after), to_report(record)
@@ -337,8 +366,7 @@ class JexpressoBackend:
         since the last one is legal: the glue poses its problem again.
 
         Not built yet: a frame written during the interval is not returned as
-        a snapshot (B8), and a solve that throws or a state that is not finite
-        raises no BackendFailure (B6.5).
+        a snapshot (B8).
 
         Returns:
             An IntervalReport. acc holds the names of accumulate in the order
@@ -355,6 +383,11 @@ class JexpressoBackend:
                 one of its aux_fields, the reduction is not one it lists, or
                 cadence is not an integer of at least 1. The glue is not
                 called.
+            BackendFailure: If the solve throws, if a state, a sample or a
+                mass is not finite, or if the interval does not reach its end.
+                The glue has marked its run broken and the episode is over:
+                every verb but describe and reset raises RuntimeError until a
+                reset.
         """
         if not self._episode:
             raise RuntimeError("no episode: call reset first")
@@ -370,7 +403,7 @@ class JexpressoBackend:
         acc_names = list(dict.fromkeys(accumulate))
         aux_names = list(dict.fromkeys(aux))
         names = list(dict.fromkeys([*acc_names, *aux_names]))
-        record = self._glue["step_interval"](self._run, names, reduction, int(cadence))
+        record = self._call("step_interval", self._run, names, reduction, int(cadence))
         arrays = {}
         for name, matrix in zip(names, record.acc, strict=True):
             view = np.asarray(matrix)
