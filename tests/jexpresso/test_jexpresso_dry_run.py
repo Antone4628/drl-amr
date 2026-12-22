@@ -131,6 +131,9 @@ class DryGlue:
     def failure_message(self, exception):
         return None
 
+    def ic_table(self):
+        return types.SimpleNamespace(names=(), low=(), high=(), default=())
+
     def handles(self) -> dict:
         return {name: getattr(self, name) for name in session.GLUE_NAMES}
 

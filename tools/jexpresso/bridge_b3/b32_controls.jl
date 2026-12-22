@@ -69,7 +69,7 @@ const B32_MESHES = Dict(
     "walled" => (file="gate2d_4x4_walled.msh", blob="0d1ec56bcb456496855d1855a6d19374e0e898af"),
 )
 const B32_CASE = "advection2d_dg_bridge"
-const B32_TREE = "124c19d32eeffa453e4896b11ac6efc0c4b926b6"
+const B32_TREE = "38a9026bf28d938aa8fc8e21bc37455afe695dfd"
 const B32_MESH = get(ENV, "B32_MESH", "")
 const B32_CASES = get(ENV, "B32_CASES", "")
 # Base cells along x and y.

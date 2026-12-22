@@ -40,7 +40,9 @@ CASE = "advection2d_dg_bridge"
 EQUATIONS = "AdvDiff"
 # Written here and not read from the glue: git's tree hash of the case
 # directory, and per mesh the file and git's blob hash of it.
-TREE = "124c19d32eeffa453e4896b11ac6efc0c4b926b6"
+TREE = "38a9026bf28d938aa8fc8e21bc37455afe695dfd"
+# The parameters of the case at their defaults (bridge roadmap B7.1): the pulse it had before it took any.
+DEFAULT_IC = {"xc": 0.0, "yc": 8.0, "sx": 1.0, "sy": 1.0, "A": 1.0, "hat": 0.0}
 MESHES = {
     "periodic": ("gate2d_4x4_periodic_native.msh", "79072abf9e7a58d37833bc038737ba9ddb9bf53e"),
     "walled": ("gate2d_4x4_walled.msh", "0d1ec56bcb456496855d1855a6d19374e0e898af"),
@@ -175,7 +177,7 @@ def main():
             return state
 
         # --- The first episode ---
-        state = backend.reset({}, 20, 0)
+        state = backend.reset(DEFAULT_IC, 20, 0)
         check("P4", int(after("reset 1", backend._run, "reset", 1)) == 1, "reset 1", "the_glue's_run_is_at_epoch_1")
         judge("reset 1", state, 1)
         n = state.n_active
@@ -230,7 +232,7 @@ def main():
         state = one_round("four", "four", 6, marks, None)
 
         # --- The second episode: the chain to level 3 ---
-        state = backend.reset({}, 20, 0)
+        state = backend.reset(DEFAULT_IC, 20, 0)
         check("P4", int(after("reset 2", backend._run, "reset", 7)) == 7, "reset 2", "the_glue's_run_is_at_epoch_7")
         judge("reset 2", state, 7)
         for step, epoch in ((1, 8), (2, 9), (3, 10)):

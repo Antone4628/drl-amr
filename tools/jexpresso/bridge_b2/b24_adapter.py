@@ -46,7 +46,11 @@ EQUATIONS = "AdvDiff"
 # Written here and not read from the glue: git's tree hash of the case
 # directory, and per mesh the file, git's blob hash of it and whether each
 # axis is periodic.
-TREE = "124c19d32eeffa453e4896b11ac6efc0c4b926b6"
+TREE = "38a9026bf28d938aa8fc8e21bc37455afe695dfd"
+# The parameters of the case at their defaults (bridge roadmap B7.1): the pulse it had before it took any.
+DEFAULT_IC = {"xc": 0.0, "yc": 8.0, "sx": 1.0, "sy": 1.0, "A": 1.0, "hat": 0.0}
+IC_BOUNDS = {"xc": (-5.0, 5.0), "yc": (0.0, 20.0), "sx": (0.5, 2.0), "sy": (0.5, 2.0), "A": (-2.0, 2.0),
+             "hat": (0.0, 1.0)}
 MESHES = {
     "periodic": ("gate2d_4x4_periodic_native.msh", "79072abf9e7a58d37833bc038737ba9ddb9bf53e", (True, True)),
     "walled": ("gate2d_4x4_walled.msh", "0d1ec56bcb456496855d1855a6d19374e0e898af", (False, False)),
@@ -148,8 +152,8 @@ def main():
         check("P1", (info.ndim, info.nvar, info.max_level) == (2, 1, 3), "ndim_nvar_max_level",
               info.ndim, info.nvar, info.max_level)
         nothing_offered = (info.indicators, info.reductions, dict(info.ic_params), info.optional_verbs) == (
-            ("modal", "face_jump"), ("scalar", "per_variable"), {}, frozenset({"dry_run"}))
-        check("P1", nothing_offered, "two_indicators_no_ic_parameter_two_reductions_and_dry_run_the_one_optional_verb")
+            ("modal", "face_jump"), ("scalar", "per_variable"), IC_BOUNDS, frozenset({"dry_run"}))
+        check("P1", nothing_offered, "two_indicators_six_ic_params_two_reductions_and_dry_run_the_one_optional_verb")
         check("P1", int(reading("zero", backend._run)) == 0, "the_constructor's_start_is_epoch_0")
 
         # --- P2: no episode yet, and the verbs not built ---
@@ -170,8 +174,9 @@ def main():
         # --- P3: refused resets, which move nothing ---
         def refusals(label, epoch):
             check("P3", raised(lambda: backend.reset({"x0": 0.5}, 1, 0)) == "ValueError", label, "a_non_empty_ic")
-            check("P3", raised(lambda: backend.reset({}, 0, 0)) == "ValueError", label, "amr_freq_0")
-            check("P3", raised(lambda: backend.reset({}, 1, 1)) == "NotImplementedError", label, "initial_level_1")
+            check("P3", raised(lambda: backend.reset(DEFAULT_IC, 0, 0)) == "ValueError", label, "amr_freq_0")
+            level = raised(lambda: backend.reset(DEFAULT_IC, 1, 1))
+            check("P3", level == "NotImplementedError", label, "initial_level_1")
             check("P3", int(epoch_now()) == epoch, label, "mesh_epoch_not_moved", int(epoch_now()))
 
         refusals("before_any_reset", 0)
@@ -192,7 +197,7 @@ def main():
 
         # --- Three resets ---
         begin = time.perf_counter()
-        first = backend.reset({}, 20, 0)
+        first = backend.reset(DEFAULT_IC, 20, 0)
         line("record", "reset_s", "reset 1", round(time.perf_counter() - begin, 4))
         judge("reset 1", first, 1)
         check("S4", int(reading("reset 1", backend._run)) == 1, "reset 1", "the_glue's_run_is_at_epoch_1")
@@ -205,7 +210,7 @@ def main():
         check("P3", backend.get_state().mesh_epoch == 1, "after_reset_1", "the_episode_stands")
 
         begin = time.perf_counter()
-        second = backend.reset({}, 20, 0)
+        second = backend.reset(DEFAULT_IC, 20, 0)
         line("record", "reset_s", "reset 2", round(time.perf_counter() - begin, 4))
         judge("reset 2", second, 2)
         check("S4", int(reading("reset 2", backend._run)) == 2, "reset 2", "the_glue's_run_is_at_epoch_2")
@@ -213,7 +218,7 @@ def main():
               "equals_reset_1", second.interval_T)
 
         begin = time.perf_counter()
-        third = backend.reset({}, 1, 0)
+        third = backend.reset(DEFAULT_IC, 1, 0)
         line("record", "reset_s", "reset 3", round(time.perf_counter() - begin, 4))
         judge("reset 3", third, 3)
         check("S4", int(reading("reset 3", backend._run)) == 3, "reset 3", "the_glue's_run_is_at_epoch_3")

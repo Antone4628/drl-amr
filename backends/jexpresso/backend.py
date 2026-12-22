@@ -3,7 +3,8 @@
 JexpressoBackend speaks the nine verbs of contract.backend.SolverBackend
 (SOLVER_CONTRACT_V2 section 6) on one Jexpresso case held in this process
 through juliacall. Seven verbs are built: describe, get_state and a reset onto
-the base mesh (bridge roadmap B2.4), apply_marks, which applies one round of
+the base mesh (bridge roadmap B2.4) that takes the case's initial-condition
+parameters (B7.1), apply_marks, which applies one round of
 marks (B3.1) and returns the new state with its AdaptReport (B3.2), dry_run,
 which predicts that round with no mesh built (B4.1) and which describe()
 lists as an optional verb (B4.2), compute_error, which returns the glue's
@@ -119,7 +120,8 @@ class JexpressoBackend:
 
     The constructor loads the case, builds its mesh and starts it once, and
     reads nvar and max_level from that start and the indicators', the
-    reductions' and the auxiliary fields' names from the glue, so describe()
+    reductions' and the auxiliary fields' names and the case's table of
+    initial-condition parameters from the glue, so describe()
     needs no reset and calls nothing.
     That first start is not an episode: get_state raises until reset.
 
@@ -161,6 +163,11 @@ class JexpressoBackend:
         first = self._glue["mesh_state"](self._run)
         indicators, reductions = self._glue["error_names"]()
         aux_fields = self._glue["aux_names"]()
+        table = self._glue["ic_table"]()
+        ic_params = {
+            str(name): (float(low), float(high))
+            for name, low, high in zip(table.names, table.low, table.high, strict=True)
+        }
         self._info = BackendInfo(
             ndim=int(first.ndim),
             nvar=int(first.nvar),
@@ -168,7 +175,7 @@ class JexpressoBackend:
             indicators=tuple(str(name) for name in indicators),
             reductions=tuple(str(name) for name in reductions),
             aux_fields=tuple(str(name) for name in aux_fields),
-            ic_params={},
+            ic_params=ic_params,
             optional_verbs=frozenset({"dry_run"}),
         )
         self._episode = False
@@ -186,24 +193,37 @@ class JexpressoBackend:
 
         The mesh is built again and the case started again in this process;
         mesh_epoch rises by one. Everything is checked before anything
-        changes.
+        changes. The values of ic reach the case through the glue: its
+        initial condition and its exact solution read the same ones.
 
         Args:
-            ic: Empty: this backend publishes no IC parameter yet.
+            ic: One float per name in describe().ic_params, within its
+                bounds, both ends allowed. Empty for a case that publishes
+                no parameter.
             amr_freq: Base steps per remesh interval, at least 1.
             initial_level: 0. Another level is built at bridge roadmap B7.2.
 
         Raises:
-            ValueError: If ic is not empty or amr_freq is below 1.
+            ValueError: If ic has an unknown or a missing name or a value
+                outside its bounds, or amr_freq is below 1.
             NotImplementedError: If initial_level is not 0.
         """
-        if len(ic) != 0:
-            raise ValueError(f"ic: unknown names {sorted(ic)}, this backend publishes no parameter")
+        params = self._info.ic_params
+        if set(ic) != set(params):
+            unknown, missing = sorted(set(ic) - set(params)), sorted(set(params) - set(ic))
+            raise ValueError(f"ic: unknown names {unknown}, missing names {missing}")
+        for name, (low, high) in params.items():
+            if not low <= ic[name] <= high:
+                raise ValueError(f"ic[{name!r}]: {ic[name]}, expected within [{low}, {high}]")
         if not amr_freq >= 1:
             raise ValueError(f"amr_freq: {amr_freq}, expected at least 1")
         if initial_level != 0:
             raise NotImplementedError(f"reset: initial_level {initial_level}; only 0 is built (bridge roadmap B7.2)")
-        self._run = self._glue["reset_run"](self._case, amr_freq=int(amr_freq))
+        if params:
+            values = np.array([float(ic[name]) for name in params], dtype=np.float64)
+            self._run = self._glue["reset_run"](self._case, amr_freq=int(amr_freq), ic=values)
+        else:
+            self._run = self._glue["reset_run"](self._case, amr_freq=int(amr_freq))
         self._episode = True
         return self.get_state()
 

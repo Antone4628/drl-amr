@@ -159,6 +159,9 @@ class FailureGlue:
             mass=np.array([3.25]),
         )
 
+    def ic_table(self):
+        return types.SimpleNamespace(names=(), low=(), high=(), default=())
+
     def handles(self) -> dict:
         return {name: getattr(self, name) for name in session.GLUE_NAMES}
 

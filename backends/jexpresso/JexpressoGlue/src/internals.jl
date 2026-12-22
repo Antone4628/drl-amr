@@ -25,6 +25,8 @@
 # Reached for the contract's true error (B6.4): the loaded case's exact
 # solution, by its name, and the integrator's time at a sample.
 # Read for the contract's failure (B6.5): the return code of a solve, as text.
+# Found for the contract's parameterized reset (B7.1): the loaded case's
+# table of initial-condition parameters, by its name.
 
 "The root directory of the Jexpresso source this process loaded."
 jexpresso_root() = pkgdir(Jexpresso)
@@ -907,3 +909,24 @@ function solver_exact_solution!(exact, out::Matrix{Float64}, x::Vector{Float64},
     Base.invokelatest(exact, out, x, y, Float64(time), lo, hi, periodic)
     return out
 end
+
+
+# --- The case's initial-condition parameters, for the contract's reset -----------
+# A case that takes parameters defines `user_ic_parameters()` in one of its
+# files (bridge roadmap B7.1): a tuple of rows, each with a `name`, a `low`, a
+# `high` and a `default`. The name is the glue's own convention, as
+# `user_exact_solution!` is, and the solver does nothing with it. The case
+# reads the values a reset gives from its inputs, under the key the glue's
+# reset writes them to.
+
+"Whether the loaded case defines a table of initial-condition parameters."
+solver_has_ic() = solver_owns(:user_ic_parameters)
+
+"""
+    solver_ic_rows()
+
+The rows of the loaded case's table of initial-condition parameters, as the
+case returns them, or an empty tuple for a case that defines none. The call
+goes through `invokelatest`, as every call of a case's function does.
+"""
+solver_ic_rows() = solver_has_ic() ? Base.invokelatest(solver_value(:user_ic_parameters)) : ()

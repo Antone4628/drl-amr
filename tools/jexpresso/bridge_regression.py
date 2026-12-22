@@ -33,8 +33,10 @@ in the commit that builds it. The commands are those of the run recipes
 (§8.36 and §8.37 in JEXPRESSO_RUN_RECIPES_BRIDGE_B5.md), row for row, with
 the items since: B6.1's control and four processes (the group b61), B6.2's
 (the group b62), B6.3's (the group b63), B6.4's, with one process on a case
-that has no exact solution (the group b64), and B6.5's control and four
-processes, which make an interval fail on purpose (the group b65).
+that has no exact solution (the group b64), B6.5's control and four
+processes, which make an interval fail on purpose (the group b65), and
+B7.1's control and four processes, which reset the bridge's case with nine
+sets of its initial-condition parameters (the group b71).
 """
 
 from __future__ import annotations
@@ -57,7 +59,7 @@ C = HOME / "projects/Jexpresso"
 J = HOME / ".julia/juliaup/julia-1.11.9+0.aarch64.apple.darwin14/Julia-1.11.app/Contents/Resources/julia/bin/julia"
 TOOLS = D / "tools/jexpresso"
 E = TOOLS / "juliacall_env"
-Q, P2, P3, P4, P5, P6 = (TOOLS / f"bridge_b{n}" for n in (1, 2, 3, 4, 5, 6))
+Q, P2, P3, P4, P5, P6, P7 = (TOOLS / f"bridge_b{n}" for n in (1, 2, 3, 4, 5, 6, 7))
 G = D / "backends/jexpresso"
 M = HOME / "projects/JexpressoMeshes/meshes"
 K = TOOLS / "cases"
@@ -78,6 +80,7 @@ V62 = EV / "2026-12-16_b62_accumulate"
 V63 = EV / "2026-12-17_b63_mass"
 V64 = EV / "2026-12-18_b64_true_error"
 V65 = EV / "2026-12-21_b65_failure"
+V71 = EV / "2026-12-22_b71_parameters"
 COMPILED = HOME / ".julia/compiled/v1.11/Jexpresso"
 PIN_PAIR = "0w0vX_BBDxZ"
 LP = f"@:{E}:{G}:@stdlib"
@@ -125,6 +128,7 @@ CTL64 = (
     r"|sequence_done|exit)|ERROR|signal"
 )
 CTL65 = r"^(expect|fact|case|registry|mass|python|kept|record|result|refused|sequence_done|exit)|ERROR|signal"
+CTL71 = r"^(expect|fact|pulse|mass|solve|te|key|moved|record|result|refused|sequence_done|exit)|ERROR|signal"
 CHECKPOINT = (
     f"shasum -a 256 {C}/Project.toml {C}/Manifest.toml {C}/LocalPreferences.toml; "
     f"git -C {C} rev-parse --short=9 HEAD; git -C {C} status --short; "
@@ -309,6 +313,14 @@ def table() -> list[Row]:
         rows.append(jl(f"b65_jl_{mesh}", "b65", P6 / "b65_failure.jl", env, checks=counts[0]))
         args = ("--mesh", mesh, "--julia-file", P6 / "b65_failure.jl", "--cases", K, "--b62", b62, "--b61", b61)
         rows.append(py(f"b65_py_{mesh}", "b65", P6 / "b65_adapter.py", args, checks=counts[1]))
+    for mesh in meshes:
+        control = f"b71_ctl_{mesh}"
+        rows.append(py(control, "b71", P7 / "b71_controls.py", ("--mesh", mesh, "--cases", K), host="ctl", lines=CTL71))
+        pinned = f"{{lines:{control}}}"
+        env = (("B71_MESH", mesh), ("B71_CASES", str(K)), ("B71_CONTROL", pinned))
+        rows.append(jl(f"b71_jl_{mesh}", "b71", P7 / "b71_reset.jl", env, after=(control,), checks=66))
+        args = ("--mesh", mesh, "--julia-file", P7 / "b71_reset.jl", "--cases", K, "--control", pinned)
+        rows.append(py(f"b71_py_{mesh}", "b71", P7 / "b71_adapter.py", args, after=(control,), checks=59))
     lint = ["backends/jexpresso", "tests/jexpresso", "tools/jexpresso/bridge_regression.py"]
     lint += sorted(f"tools/jexpresso/{p.name}" for p in TOOLS.glob("bridge_b[2-9]") if p.is_dir())
     rows += [
@@ -385,6 +397,14 @@ def comparisons() -> tuple[list[Compare], list[Leaves]]:
             Compare(f"b65_ctl_{mesh}", control65, V65 / f"{cn}_ctl_{mesh}_lines.txt"),
             Compare(f"b65_jl_{mesh}", ("failure", "interval", "acc"), V65 / f"{jn}_failure_julia_{mesh}.txt"),
             Compare(f"b65_py_{mesh}", ("failure", "interval", "acc"), V65 / f"{pn}_adapter_{mesh}.txt"),
+        ]
+    control71 = ("expect", "fact", "pulse", "mass", "solve", "te", "key", "moved")
+    probe71 = ("reset", "interval", "true", "sign")
+    for jn, pn, cn, mesh in ((50, 54, 20, "periodic"), (51, 55, 21, "walled")):
+        out += [
+            Compare(f"b71_ctl_{mesh}", control71, V71 / f"{cn}_ctl_{mesh}_lines.txt"),
+            Compare(f"b71_jl_{mesh}", probe71, V71 / f"{jn}_reset_julia_{mesh}.txt"),
+            Compare(f"b71_py_{mesh}", probe71, V71 / f"{pn}_adapter_{mesh}.txt"),
         ]
     sums = V33 / "57_leaf_sums.txt"
     leaves = [

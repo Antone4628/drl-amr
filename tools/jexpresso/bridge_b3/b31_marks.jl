@@ -73,7 +73,7 @@ const B31_G = JexpressoGlue
 const B31_CASE = "advection2d_dg_bridge"
 # Git's tree hash of the case directory and git's blob hash of each mesh file.
 # Written here and not read from the glue.
-const B31_TREE = "124c19d32eeffa453e4896b11ac6efc0c4b926b6"
+const B31_TREE = "38a9026bf28d938aa8fc8e21bc37455afe695dfd"
 # Per mesh: the file, its blob, and per round the solution's hash and the mass
 # as the control recorded them (`21_ctl_periodic_lines.txt` and
 # `22_ctl_walled_lines.txt`, 2026-12-10). The control did not run the channel,

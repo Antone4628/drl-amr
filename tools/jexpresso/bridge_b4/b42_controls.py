@@ -71,7 +71,9 @@ EQUATIONS = "AdvDiff"
 # Written here and not read from the glue: git's tree hash of the case
 # directory, and per mesh the file, git's blob hash of it and whether each
 # axis is periodic.
-TREE = "124c19d32eeffa453e4896b11ac6efc0c4b926b6"
+TREE = "38a9026bf28d938aa8fc8e21bc37455afe695dfd"
+# The parameters of the case at their defaults (bridge roadmap B7.1): the pulse it had before it took any.
+DEFAULT_IC = {"xc": 0.0, "yc": 8.0, "sx": 1.0, "sy": 1.0, "A": 1.0, "hat": 0.0}
 MESHES = {
     "periodic": ("gate2d_4x4_periodic_native.msh", "79072abf9e7a58d37833bc038737ba9ddb9bf53e", (True, True)),
     "walled": ("gate2d_4x4_walled.msh", "0d1ec56bcb456496855d1855a6d19374e0e898af", (False, False)),
@@ -423,7 +425,7 @@ def main():
                  bool(np.array_equal(kept, report.realized)), n_new, new.n_active)
             return new
 
-        state = adapter.reset({}, 1, 0)
+        state = adapter.reset(DEFAULT_IC, 1, 0)
         for level in range(4):
             n = state.n_active
             one = np.zeros(n, dtype=np.int8)
@@ -447,7 +449,7 @@ def main():
         line("record", "epoch_after_the_ladder", int(epoch_now()))
 
         # The ladder again, for a second visit to each round that changes the mesh.
-        state = adapter.reset({}, 1, 0)
+        state = adapter.reset(DEFAULT_IC, 1, 0)
         for _ in range(3):
             n = state.n_active
             state = predicted_round(f"uniform{n}", "all_refine", 2, np.full(n, REFINE, dtype=np.int8))
@@ -455,7 +457,7 @@ def main():
         # B4.1's episode D: 64, 67 and 79 elements.
         script = by_name["coarsen_to_refine"]
         for visit in (1, 2):
-            state = adapter.reset({}, 1, 0)
+            state = adapter.reset(DEFAULT_IC, 1, 0)
             for number, step in enumerate(script.steps[:2], start=1):
                 marks, missing = step_marks(state, step)
                 if marks is None:

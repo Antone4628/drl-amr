@@ -75,7 +75,9 @@ EQUATIONS = "AdvDiff"
 # Written here and not read from the glue: git's tree hash of the case
 # directory, and per mesh the file, git's blob hash of it and whether each
 # axis is periodic.
-TREE = "124c19d32eeffa453e4896b11ac6efc0c4b926b6"
+TREE = "38a9026bf28d938aa8fc8e21bc37455afe695dfd"
+# The parameters of the case at their defaults (bridge roadmap B7.1): the pulse it had before it took any.
+DEFAULT_IC = {"xc": 0.0, "yc": 8.0, "sx": 1.0, "sy": 1.0, "A": 1.0, "hat": 0.0}
 MESHES = {
     "periodic": ("gate2d_4x4_periodic_native.msh", "79072abf9e7a58d37833bc038737ba9ddb9bf53e", (True, True)),
     "walled": ("gate2d_4x4_walled.msh", "0d1ec56bcb456496855d1855a6d19374e0e898af", (False, False)),
@@ -366,7 +368,7 @@ def main():
                 return f"{type(error).__name__}: {str(error).splitlines()[0][:120]}"
             return "returned"
 
-        state = adapter.reset({}, 1, 0)
+        state = adapter.reset(DEFAULT_IC, 1, 0)
         line("refuse", "the_adapter's_compute_error", asked(lambda: adapter.compute_error(list(NAMES), "scalar")))
 
         # --- How the arguments arrive and how the return crosses ---

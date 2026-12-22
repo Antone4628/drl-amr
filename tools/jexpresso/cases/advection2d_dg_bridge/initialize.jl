@@ -2,22 +2,84 @@
 # and the exact solution in user_analytic.jl both call these functions, so the
 # two cannot drift apart.
 #
-# The pulse is A * exp(-((x - xc)/sx)^2) * exp(-((y - yc)/sy)^2), with xc the
-# middle of the domain on x. Each factor is a function of one coordinate, so
-# the exact solution on a periodic domain is a product of two sums over images.
-bridge_pulse_parameters() = (yc = 8.0, sx = 1.0, sy = 1.0, A = 1.0)
+# With X = (x - xc)/sx and Y = (y - yc)/sy the pulse is
+#
+#     A * (1 - hat * (X^2 + Y^2)) * exp(-X^2) * exp(-Y^2)
+#
+# At hat = 0 it is a Gaussian. At hat = 1 it is the 2D Mexican hat: above zero
+# inside the ellipse X^2 + Y^2 = 1, below zero outside it, no lower than
+# -exp(-2) of A, and with no mass on the plane. A below zero turns the whole
+# field over. It is computed as three terms, each a function of x times a
+# function of y, so the exact solution on a periodic domain is made of sums
+# over images along one axis at a time.
+#
+# The six numbers are the case's initial-condition parameters (bridge roadmap
+# B7.1). A run reads them from the inputs, under the key below, where
+# JexpressoGlue's reset writes them. A run whose inputs have no such key, a
+# native run_case among them, gets the defaults of the table.
 
-function bridge_profile_x(x, xc)
-    p = bridge_pulse_parameters()
-    return exp(-((x - xc)/p.sx)^2)
+# The key of the inputs that holds the six numbers, as a BridgePulse.
+const BRIDGE_IC_KEY = :ic_params
+
+# The six numbers, by name, in the table's order.
+const BridgePulse = NamedTuple{(:xc, :yc, :sx, :sy, :A, :hat), NTuple{6, Float64}}
+
+"""
+    user_ic_parameters()
+
+The case's initial-condition parameters: for each its name, the least and the
+greatest value a reset may give it, both allowed, and the value a run has when
+none is given. JexpressoGlue finds this function by its name and publishes
+the names and the bounds.
+
+The bounds are starting values. The center may be anywhere in the gate
+meshes' domain, x from -5 to 5 and y from 0 to 20. On a walled mesh a center
+near a wall the flow enters through starts with part of the pulse cut off.
+The defaults are the pulse this case had before it took parameters.
+"""
+function user_ic_parameters()
+    return (
+        (name = "xc", low = -5.0, high = 5.0, default = 0.0),
+        (name = "yc", low = 0.0, high = 20.0, default = 8.0),
+        (name = "sx", low = 0.5, high = 2.0, default = 1.0),
+        (name = "sy", low = 0.5, high = 2.0, default = 1.0),
+        (name = "A", low = -2.0, high = 2.0, default = 1.0),
+        (name = "hat", low = 0.0, high = 1.0, default = 0.0),
+    )
 end
 
-function bridge_profile_y(y)
-    p = bridge_pulse_parameters()
-    return exp(-((y - p.yc)/p.sy)^2)
+"The table's defaults, as a BridgePulse."
+bridge_pulse_defaults() = BridgePulse(map(row -> Float64(row.default), user_ic_parameters()))
+
+"""
+    bridge_pulse_parameters(inputs)
+
+The six numbers of the run that holds `inputs`: what its reset wrote under
+`BRIDGE_IC_KEY`, or the table's defaults when nothing was written.
+"""
+function bridge_pulse_parameters(inputs)
+    haskey(inputs, BRIDGE_IC_KEY) || return bridge_pulse_defaults()
+    return inputs[BRIDGE_IC_KEY]::BridgePulse
 end
 
-bridge_pulse(x, y, xc) = bridge_pulse_parameters().A*bridge_profile_x(x, xc)*bridge_profile_y(y)
+"One coordinate's Gaussian factor: exp(-X^2), X the distance from `center` in widths."
+bridge_bell(s, center, width) = exp(-((s - center)/width)^2)
+
+"One coordinate's factor of the hat's term: X^2 * exp(-X^2)."
+bridge_ring(s, center, width) = ((s - center)/width)^2*bridge_bell(s, center, width)
+
+"""
+    bridge_pulse(p, x, y)
+
+The pulse of the six numbers `p` at the point `(x, y)`. The first term is the
+Gaussian. With `hat` at 0 the second is a zero taken from it, which leaves
+its bits.
+"""
+function bridge_pulse(p, x, y)
+    ex = bridge_bell(x, p.xc, p.sx)
+    ey = bridge_bell(y, p.yc, p.sy)
+    return p.A*ex*ey - p.A*p.hat*(bridge_ring(x, p.xc, p.sx)*ey + ex*bridge_ring(y, p.yc, p.sy))
+end
 
 function initialize(SD::NSD_2D, PT, mesh::St_mesh, inputs, OUTPUT_DIR::String, TFloat)
     """
@@ -35,36 +97,36 @@ function initialize(SD::NSD_2D, PT, mesh::St_mesh, inputs, OUTPUT_DIR::String, T
     qvars = ("q")
     q = define_q(SD, mesh.nelem, mesh.npoin, mesh.ngl, qvars, TFloat, inputs[:backend]; neqs=length(qvars))
     #---------------------------------------------------------------------------------
+    p = bridge_pulse_parameters(inputs)
     if (inputs[:backend] == CPU())
-        xc = (maximum(mesh.x) + minimum(mesh.x))/2
         for iel_g = 1:mesh.nelem
             for j=1:mesh.ngl, i=1:mesh.ngl
 
                 ip = mesh.connijk[iel_g,i,j]
                 x, y = mesh.x[ip], mesh.y[ip]
 
-                q.qn[ip,1] = bridge_pulse(x, y, xc)
+                q.qn[ip,1] = bridge_pulse(p, x, y)
 
              #Store initial background state for plotting and analysis of pertuebations
                 q.qe[ip,1] = 0.0
             end
         end
     else
-        p = bridge_pulse_parameters()
-        xc = TFloat((maximum(mesh.x) + minimum(mesh.x))/2)
+        xc = TFloat(p.xc)
         yc = TFloat(p.yc)
         sx = TFloat(p.sx)
         sy = TFloat(p.sy)
         A = TFloat(p.A)
+        hat = TFloat(p.hat)
         k = initialize_gpu!(inputs[:backend])
-        k(q.qn, q.qe, mesh.x, mesh.y, xc, yc, sx, sy, A; ndrange = (mesh.npoin))
+        k(q.qn, q.qe, mesh.x, mesh.y, xc, yc, sx, sy, A, hat; ndrange = (mesh.npoin))
     end
     println(" Initialize fields for 2D AD ........................ DONE ")
 
     return q
 end
 
-@kernel function initialize_gpu!(qn, qe, x, y, xc, yc, sx, sy, A)
+@kernel function initialize_gpu!(qn, qe, x, y, xc, yc, sx, sy, A, hat)
     ip = @index(Global, Linear)
 
     T = eltype(x)
@@ -72,9 +134,9 @@ end
     y = y[ip]
 
 
-    a1 = -((x - xc)/sx)^2
-    a2 = -((y - yc)/sy)^2
-    qn[ip,1] = A*exp(a1)*exp(a2)
+    a1 = ((x - xc)/sx)^2
+    a2 = ((y - yc)/sy)^2
+    qn[ip,1] = A*(T(1) - hat*(a1 + a2))*exp(-a1)*exp(-a2)
 
              #Store initial background state for plotting and analysis of pertuebations
     qe[ip,1] = 0.0

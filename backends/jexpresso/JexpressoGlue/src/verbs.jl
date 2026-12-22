@@ -9,6 +9,10 @@
 # or a round that fails inside the solver is thrown as a `RunFailure`, with
 # the run marked broken (B6.5; section 6.5, V7).
 #
+# A reset takes the case's initial-condition parameters (B7.1; sections 6.1
+# and 6.2): the case's table says what they are, and the values a reset is
+# given are written to the case's inputs, where the case reads them.
+#
 # A verb is what raises the contract's `mesh_epoch`. The loop's own functions
 # (`start_run`, `advance!`, `adapt!`, `replay!`) never do, so a run driven
 # through them alone, the replay regression's among them, reads epoch 0, and
@@ -37,8 +41,79 @@ function check_base_mesh(levels)
     return nothing
 end
 
+
+"The key of a case's inputs under which a reset writes the initial-condition values it was given."
+const IC_KEY = :ic_params
+
 """
-    reset_run(case; amr_freq)
+The loaded case's initial-condition parameters (the solver contract v2,
+section 6.1): their names in the case's order, and for each the least and
+the greatest value a reset may give it, both allowed, and the value a run
+has when a reset gives none. A case that takes no parameter has four empty
+vectors. It is built by keyword.
+"""
+Base.@kwdef struct IcTable
+    names::Vector{String}
+    low::Vector{Float64}
+    high::Vector{Float64}
+    default::Vector{Float64}
+end
+
+"""
+    ic_rows_table(rows)
+
+An `IcTable` from a case's rows, each with a `name`, a `low`, a `high` and a
+`default`. It reads no case, so it can be handed rows made by hand.
+
+Refused: a name that is empty or given twice, and bounds that are not finite
+or do not hold the default.
+"""
+function ic_rows_table(rows)
+    names, low, high, default = String[], Float64[], Float64[], Float64[]
+    for row in rows
+        name = String(row.name)
+        isempty(name) && error("A row of the case's table of parameters has an empty name.")
+        name in names && error("The case's table of parameters has the name \"$name\" twice.")
+        least, most, usual = Float64(row.low), Float64(row.high), Float64(row.default)
+        (isfinite(least) && isfinite(most) && least <= usual <= most) ||
+            error("The case's parameter \"$name\" has the bounds $least and $most and the default $usual; the bounds are finite and hold the default.")
+        push!(names, name)
+        push!(low, least)
+        push!(high, most)
+        push!(default, usual)
+    end
+    return IcTable(names=names, low=low, high=high, default=default)
+end
+
+"The loaded case's initial-condition parameters, as an `IcTable`: empty before a case is loaded and for a case that takes none."
+ic_table() = ic_rows_table(solver_ic_rows())
+
+"""
+    ic_values(table, ic)
+
+The values `ic`, one per parameter in the table's order, as the named tuple
+a case reads from its inputs: the table's names as its keys, every value a
+`Float64`. It reads no case, so it can be handed a table made by hand.
+
+Refused: anything that is not a vector of numbers; a vector of `Bool`; a
+count that is not the table's; and a value outside its bounds, which a value
+that is not a number always is.
+"""
+function ic_values(table::IcTable, ic)
+    (ic isa AbstractVector{<:Real} && !(eltype(ic) <: Bool)) ||
+        error("The initial-condition values are a $(typeof(ic)); reset_run takes a vector of numbers, one per parameter in the table's order.")
+    length(ic) == length(table.names) ||
+        error("There are $(length(ic)) initial-condition values for the case's $(length(table.names)) parameters, $(table.names).")
+    values = Float64[Float64(v) for v in ic]
+    for (k, v) in enumerate(values)
+        table.low[k] <= v <= table.high[k] ||
+            error("The parameter \"$(table.names[k])\" is $v; a reset takes it from $(table.low[k]) to $(table.high[k]).")
+    end
+    return NamedTuple{Tuple(Symbol.(table.names))}(Tuple(values))
+end
+
+"""
+    reset_run(case; amr_freq, ic=nothing)
 
 Begin an episode on the loaded case's base mesh and return its
 `RunningCase`: `amr_freq` is written to the inputs, the mesh is built again
@@ -48,24 +123,41 @@ replacing the run the process was on. `mesh_epoch` rises by one.
 The remesh interval of the episode is `amr_freq` base steps: `build_tspan`
 and `adapt!` read the key when they are called.
 
-Refused: a case this process did not load; an `amr_freq` below 1; a built
-mesh with an element above level 0; and what `build_mesh` and `start_run`
-refuse. When the build or the start throws, the inputs' `amr_freq` is put
-back, `mesh_epoch` does not move and the run the process was on stays the
-current one.
+`ic` is the episode's initial-condition values, one per parameter of
+`ic_table()` in its order. They are checked by `ic_values` and written to
+the inputs under `IC_KEY` before the build, and the case reads them there:
+its `initialize` at the start and after every adapt, and its exact solution
+at every sample. With no `ic`, or on a case that takes no parameter, the key
+is taken out and the case uses its defaults.
+
+Refused, with nothing changed: a case this process did not load; an
+`amr_freq` below 1; and what `ic_values` refuses. Also refused: a built mesh
+with an element above level 0, and what `build_mesh` and `start_run`
+refuse. When the build or the start throws, the inputs' `amr_freq` and
+`IC_KEY` are put back as they were, `mesh_epoch` does not move and the run
+the process was on stays the current one.
 """
-function reset_run(case::LoadedCase; amr_freq::Integer)
+function reset_run(case::LoadedCase; amr_freq::Integer, ic=nothing)
     case === LOADED[] || error("reset_run takes the case this process loaded.")
     amr_freq >= 1 || error("amr_freq is $amr_freq; a remesh interval is at least one base step.")
+    values = ic === nothing ? nothing : ic_values(ic_table(), ic)
     inputs = case.inputs
     previous = inputs[:amr_freq]
+    had_ic = haskey(inputs, IC_KEY)
+    previous_ic = had_ic ? inputs[IC_KEY] : nothing
     inputs[:amr_freq] = Int(amr_freq)
+    if values === nothing || isempty(values)
+        delete!(inputs, IC_KEY)
+    else
+        inputs[IC_KEY] = values
+    end
     run = try
         built = build_mesh(case)
         check_base_mesh(mesh_levels(built.sem.mesh))
         start_run(built; again=true)
     catch
         inputs[:amr_freq] = previous
+        had_ic ? (inputs[IC_KEY] = previous_ic) : delete!(inputs, IC_KEY)
         rethrow()
     end
     MESH_EPOCH[] += 1
