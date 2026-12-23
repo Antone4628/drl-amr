@@ -4,7 +4,8 @@ JexpressoBackend speaks the nine verbs of contract.backend.SolverBackend
 (SOLVER_CONTRACT_V2 section 6) on one Jexpresso case held in this process
 through juliacall. Seven verbs are built: describe, get_state and a reset onto
 the base mesh (bridge roadmap B2.4) that takes the case's initial-condition
-parameters (B7.1), apply_marks, which applies one round of
+parameters (B7.1) and a uniform starting level (B7.2), apply_marks, which
+applies one round of
 marks (B3.1) and returns the new state with its AdaptReport (B3.2), dry_run,
 which predicts that round with no mesh built (B4.1) and which describe()
 lists as an optional verb (B4.2), compute_error, which returns the glue's
@@ -189,24 +190,28 @@ class JexpressoBackend:
     # --- The episode and the state -----------------------------------------
 
     def reset(self, ic: Mapping[str, float], amr_freq: int, initial_level: int = 1) -> SolverState:
-        """Begin an episode on the base mesh and return its first state.
+        """Begin an episode on a uniform mesh and return its first state.
 
-        The mesh is built again and the case started again in this process;
-        mesh_epoch rises by one. Everything is checked before anything
-        changes. The values of ic reach the case through the glue: its
-        initial condition and its exact solution read the same ones.
+        The mesh is built again and the case started again in this process.
+        The glue then refines the mesh uniformly to initial_level, by that
+        many all-refine adapts, and samples the initial condition on the
+        refined mesh. mesh_epoch rises by one, whatever the level. Everything
+        is checked before anything changes. The values of ic reach the case
+        through the glue: its initial condition and its exact solution read
+        the same ones.
 
         Args:
             ic: One float per name in describe().ic_params, within its
                 bounds, both ends allowed. Empty for a case that publishes
                 no parameter.
             amr_freq: Base steps per remesh interval, at least 1.
-            initial_level: 0. Another level is built at bridge roadmap B7.2.
+            initial_level: The uniform level the episode starts at, an
+                integer from 0 to describe().max_level, both allowed.
 
         Raises:
             ValueError: If ic has an unknown or a missing name or a value
-                outside its bounds, or amr_freq is below 1.
-            NotImplementedError: If initial_level is not 0.
+                outside its bounds, amr_freq is below 1, or initial_level is
+                not an integer or is out of range.
         """
         params = self._info.ic_params
         if set(ic) != set(params):
@@ -217,13 +222,19 @@ class JexpressoBackend:
                 raise ValueError(f"ic[{name!r}]: {ic[name]}, expected within [{low}, {high}]")
         if not amr_freq >= 1:
             raise ValueError(f"amr_freq: {amr_freq}, expected at least 1")
-        if initial_level != 0:
-            raise NotImplementedError(f"reset: initial_level {initial_level}; only 0 is built (bridge roadmap B7.2)")
+        if isinstance(initial_level, bool) or not isinstance(initial_level, int | np.integer):
+            raise ValueError(f"initial_level: {initial_level!r}, expected an integer")
+        if not 0 <= initial_level <= self._info.max_level:
+            raise ValueError(f"initial_level: {initial_level}, expected 0 to max_level = {self._info.max_level}")
+        keywords = {"amr_freq": int(amr_freq)}
         if params:
-            values = np.array([float(ic[name]) for name in params], dtype=np.float64)
-            self._run = self._glue["reset_run"](self._case, amr_freq=int(amr_freq), ic=values)
-        else:
-            self._run = self._glue["reset_run"](self._case, amr_freq=int(amr_freq))
+            keywords["ic"] = np.array([float(ic[name]) for name in params], dtype=np.float64)
+        if initial_level > 0:
+            keywords["initial_level"] = int(initial_level)
+        # A reset that throws inside the glue leaves no episode: the run it
+        # replaced is dead, and the new one may be marked broken.
+        self._episode = False
+        self._run = self._glue["reset_run"](self._case, **keywords)
         self._episode = True
         return self.get_state()
 

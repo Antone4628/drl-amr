@@ -278,10 +278,10 @@ def test_reset_hands_amr_freq_to_the_glue_and_reads_the_interval_back(fake, back
     [
         (dict(ic={"x0": 0.5}, amr_freq=1, initial_level=0), ValueError, r"^ic: unknown names \['x0'\]"),
         (dict(ic={}, amr_freq=0, initial_level=0), ValueError, r"^amr_freq: 0"),
-        (dict(ic={}, amr_freq=1, initial_level=1), NotImplementedError, r"^reset: initial_level 1"),
-        (dict(ic={}, amr_freq=1), NotImplementedError, r"^reset: initial_level 1"),
+        (dict(ic={}, amr_freq=1, initial_level=4), ValueError, r"^initial_level: 4, expected 0 to max_level = 3"),
+        (dict(ic={}, amr_freq=1, initial_level=-1), ValueError, r"^initial_level: -1, expected 0 to max_level = 3"),
     ],
-    ids=["ic", "amr_freq", "initial_level", "the_default_level"],
+    ids=["ic", "amr_freq", "above_the_maximum_level", "below_level_0"],
 )
 def test_a_refused_reset_changes_nothing(fake, backend, arguments, error, message):
     first = backend.reset({}, amr_freq=20, initial_level=0)

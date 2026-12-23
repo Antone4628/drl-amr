@@ -27,6 +27,8 @@
 # Read for the contract's failure (B6.5): the return code of a solve, as text.
 # Found for the contract's parameterized reset (B7.1): the loaded case's
 # table of initial-condition parameters, by its name.
+# Read for the contract's reset at a level (B7.2): the initial condition the
+# parameters of a problem were built with.
 
 "The root directory of the Jexpresso source this process loaded."
 jexpresso_root() = pkgdir(Jexpresso)
@@ -288,6 +290,31 @@ solver_u2uaux!(params, u) = Base.invokelatest(
 "Copy a node-by-variable array into a solution vector: `Projection.jl` line 3158."
 solver_uaux2u!(u, uaux, params) =
     Base.invokelatest(Jexpresso.uaux2u!, u, uaux, params.neqs, params.mesh.npoin)
+
+"""
+    solver_sampled_ic!(u, params)
+
+Write into the solution vector `u` the initial condition that `params` were
+built with: the case's `initialize` sampled on the parameters' mesh, as
+`params_setup` packs it (`src/kernel/infrastructure/params_setup.jl` lines
+293 to 300). The parameters keep it in `qp.qn`, one column per variable.
+After an adapt the solution vector holds the transferred solution instead
+(`Projection.jl` line 3158), and this writes the sampled one back. Returns
+`u`. A reset calls it before any solve has run on these parameters.
+
+Refused: a `qp.qn` with fewer rows than the mesh has nodes or fewer columns
+than there are variables, and a vector whose length is not theirs.
+"""
+function solver_sampled_ic!(u::AbstractVector, params)
+    sampled = params.qp.qn
+    npoin, nvar = Int(params.mesh.npoin), Int(params.neqs)
+    (size(sampled, 1) >= npoin && size(sampled, 2) >= nvar) ||
+        error("The parameters' initial condition is $(size(sampled)); JexpressoGlue reads $npoin nodes and $nvar variables from it.")
+    length(u) == npoin * nvar ||
+        error("The solution vector has $(length(u)) entries for $npoin nodes and $nvar variables.")
+    solver_uaux2u!(u, sampled, params)
+    return u
+end
 
 """
 Fill `flags` by the case's adapt hook, as `amr_strategy!` does through

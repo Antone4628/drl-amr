@@ -14,9 +14,8 @@ with the plain-Julia process's. This script judges the signals that live here:
        dry_run the one optional verb offered
   P2   get_state and compute_error before the first reset raise RuntimeError,
        and each of the two verbs not built raises NotImplementedError
-  P3   reset refuses a non-empty ic and an amr_freq of 0 with ValueError and
-       an initial_level of 1 with NotImplementedError, and none of the three
-       moves mesh_epoch
+  P3   reset refuses a non-empty ic, an amr_freq of 0 and an initial_level of
+       -1 or 4 with ValueError, and none of the four moves mesh_epoch
   S4   reset returns a contract SolverState whose arrays are frozen views;
        three resets return epochs 1, 2 and 3; get_state returns equal arrays
        at the same epoch
@@ -175,8 +174,8 @@ def main():
         def refusals(label, epoch):
             check("P3", raised(lambda: backend.reset({"x0": 0.5}, 1, 0)) == "ValueError", label, "a_non_empty_ic")
             check("P3", raised(lambda: backend.reset(DEFAULT_IC, 0, 0)) == "ValueError", label, "amr_freq_0")
-            level = raised(lambda: backend.reset(DEFAULT_IC, 1, 1))
-            check("P3", level == "NotImplementedError", label, "initial_level_1")
+            check("P3", raised(lambda: backend.reset(DEFAULT_IC, 1, -1)) == "ValueError", label, "level_below_0")
+            check("P3", raised(lambda: backend.reset(DEFAULT_IC, 1, 4)) == "ValueError", label, "level_above_3")
             check("P3", int(epoch_now()) == epoch, label, "mesh_epoch_not_moved", int(epoch_now()))
 
         refusals("before_any_reset", 0)

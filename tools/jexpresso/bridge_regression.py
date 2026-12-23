@@ -34,9 +34,10 @@ in the commit that builds it. The commands are those of the run recipes
 the items since: B6.1's control and four processes (the group b61), B6.2's
 (the group b62), B6.3's (the group b63), B6.4's, with one process on a case
 that has no exact solution (the group b64), B6.5's control and four
-processes, which make an interval fail on purpose (the group b65), and
+processes, which make an interval fail on purpose (the group b65),
 B7.1's control and four processes, which reset the bridge's case with nine
-sets of its initial-condition parameters (the group b71).
+sets of its initial-condition parameters (the group b71), and B7.2's control
+and four processes, which reset it at a uniform level (the group b72).
 """
 
 from __future__ import annotations
@@ -81,6 +82,7 @@ V63 = EV / "2026-12-17_b63_mass"
 V64 = EV / "2026-12-18_b64_true_error"
 V65 = EV / "2026-12-21_b65_failure"
 V71 = EV / "2026-12-22_b71_parameters"
+V72 = EV / "2026-12-23_b72_initial_level"
 COMPILED = HOME / ".julia/compiled/v1.11/Jexpresso"
 PIN_PAIR = "0w0vX_BBDxZ"
 LP = f"@:{E}:{G}:@stdlib"
@@ -129,6 +131,7 @@ CTL64 = (
 )
 CTL65 = r"^(expect|fact|case|registry|mass|python|kept|record|result|refused|sequence_done|exit)|ERROR|signal"
 CTL71 = r"^(expect|fact|pulse|mass|solve|te|key|moved|record|result|refused|sequence_done|exit)|ERROR|signal"
+CTL72 = r"^(expect|fact|base|field|same|mass|solve|te|m3|record|result|refused|sequence_done|exit)|ERROR|signal"
 CHECKPOINT = (
     f"shasum -a 256 {C}/Project.toml {C}/Manifest.toml {C}/LocalPreferences.toml; "
     f"git -C {C} rev-parse --short=9 HEAD; git -C {C} status --short; "
@@ -321,6 +324,14 @@ def table() -> list[Row]:
         rows.append(jl(f"b71_jl_{mesh}", "b71", P7 / "b71_reset.jl", env, after=(control,), checks=66))
         args = ("--mesh", mesh, "--julia-file", P7 / "b71_reset.jl", "--cases", K, "--control", pinned)
         rows.append(py(f"b71_py_{mesh}", "b71", P7 / "b71_adapter.py", args, after=(control,), checks=59))
+    for mesh in meshes:
+        control = f"b72_ctl_{mesh}"
+        rows.append(py(control, "b72", P7 / "b72_controls.py", ("--mesh", mesh, "--cases", K), host="ctl", lines=CTL72))
+        pinned = f"{{lines:{control}}}"
+        env = (("B72_MESH", mesh), ("B72_CASES", str(K)), ("B72_CONTROL", pinned))
+        rows.append(jl(f"b72_jl_{mesh}", "b72", P7 / "b72_level.jl", env, after=(control,), checks=110))
+        args = ("--mesh", mesh, "--julia-file", P7 / "b72_level.jl", "--cases", K, "--control", pinned)
+        rows.append(py(f"b72_py_{mesh}", "b72", P7 / "b72_adapter.py", args, after=(control,), checks=116))
     lint = ["backends/jexpresso", "tests/jexpresso", "tools/jexpresso/bridge_regression.py"]
     lint += sorted(f"tools/jexpresso/{p.name}" for p in TOOLS.glob("bridge_b[2-9]") if p.is_dir())
     rows += [
@@ -405,6 +416,14 @@ def comparisons() -> tuple[list[Compare], list[Leaves]]:
             Compare(f"b71_ctl_{mesh}", control71, V71 / f"{cn}_ctl_{mesh}_lines.txt"),
             Compare(f"b71_jl_{mesh}", probe71, V71 / f"{jn}_reset_julia_{mesh}.txt"),
             Compare(f"b71_py_{mesh}", probe71, V71 / f"{pn}_adapter_{mesh}.txt"),
+        ]
+    control72 = ("expect", "fact", "base", "field", "same", "mass", "solve", "te", "m3")
+    probe72 = ("level", "interval", "transfer", "base")
+    for jn, pn, cn, mesh in ((50, 54, 20, "periodic"), (51, 55, 21, "walled")):
+        out += [
+            Compare(f"b72_ctl_{mesh}", control72, V72 / f"{cn}_ctl_{mesh}_lines.txt"),
+            Compare(f"b72_jl_{mesh}", probe72, V72 / f"{jn}_level_julia_{mesh}.txt"),
+            Compare(f"b72_py_{mesh}", probe72, V72 / f"{pn}_adapter_{mesh}.txt"),
         ]
     sums = V33 / "57_leaf_sums.txt"
     leaves = [
