@@ -18,8 +18,9 @@ The tiers, by what an item changes:
 Every process runs in a scratch directory of its own with `meshes` linked in.
 B1.1's two processes run first, alone, since the first load after a change to
 the glue rebuilds its cache. A control finishes before the probes it pins. The
-suite runs alone after the pool, and B4.2's two cost processes, the only ones
-that judge times, run after it, one at a time. The checkpoint is read last.
+suite runs alone after the pool, and the cost processes of B4.2 and B7.3, the
+only ones that judge times, run after it, one at a time. The checkpoint is
+read last.
 
 The run writes one summary, `00_summary.txt`, a line as each process ends and
 the comparisons against the evidence directories at the end. Its last line is
@@ -36,8 +37,11 @@ the items since: B6.1's control and four processes (the group b61), B6.2's
 that has no exact solution (the group b64), B6.5's control and four
 processes, which make an interval fail on purpose (the group b65),
 B7.1's control and four processes, which reset the bridge's case with nine
-sets of its initial-condition parameters (the group b71), and B7.2's control
-and four processes, which reset it at a uniform level (the group b72).
+sets of its initial-condition parameters (the group b71), B7.2's control
+and four processes, which reset it at a uniform level (the group b72), and
+B7.3's four processes, which run each episode again in one process and
+compare the two by bits (the group b73), with its two cost processes, which
+time a reset at each level (the group b73c).
 """
 
 from __future__ import annotations
@@ -83,6 +87,7 @@ V64 = EV / "2026-12-18_b64_true_error"
 V65 = EV / "2026-12-21_b65_failure"
 V71 = EV / "2026-12-22_b71_parameters"
 V72 = EV / "2026-12-23_b72_initial_level"
+V73 = EV / "2026-12-25_b73_reentry"
 COMPILED = HOME / ".julia/compiled/v1.11/Jexpresso"
 PIN_PAIR = "0w0vX_BBDxZ"
 LP = f"@:{E}:{G}:@stdlib"
@@ -332,6 +337,15 @@ def table() -> list[Row]:
         rows.append(jl(f"b72_jl_{mesh}", "b72", P7 / "b72_level.jl", env, after=(control,), checks=110))
         args = ("--mesh", mesh, "--julia-file", P7 / "b72_level.jl", "--cases", K, "--control", pinned)
         rows.append(py(f"b72_py_{mesh}", "b72", P7 / "b72_adapter.py", args, after=(control,), checks=116))
+    for mesh, number in (("periodic", 20), ("walled", 21)):
+        b71, b72 = (str(folder / f"{number}_ctl_{mesh}_lines.txt") for folder in (V71, V72))
+        env = (("B73_MESH", mesh), ("B73_CASES", str(K)), ("B73_B71", b71), ("B73_B72", b72))
+        rows.append(jl(f"b73_jl_{mesh}", "b73", P7 / "b73_reentry.jl", env, checks=153))
+        args = ("--mesh", mesh, "--julia-file", P7 / "b73_reentry.jl", "--cases", K, "--b71", b71, "--b72", b72)
+        rows.append(py(f"b73_py_{mesh}", "b73", P7 / "b73_adapter.py", args, checks=202))
+    for mesh in meshes:
+        args = ("--mesh", mesh, "--cases", K)
+        rows.append(py(f"b73c_{mesh}", "b73c", P7 / "b73_cost.py", args, stage="quiet", checks=48))
     lint = ["backends/jexpresso", "tests/jexpresso", "tools/jexpresso/bridge_regression.py"]
     lint += sorted(f"tools/jexpresso/{p.name}" for p in TOOLS.glob("bridge_b[2-9]") if p.is_dir())
     rows += [
@@ -424,6 +438,12 @@ def comparisons() -> tuple[list[Compare], list[Leaves]]:
             Compare(f"b72_ctl_{mesh}", control72, V72 / f"{cn}_ctl_{mesh}_lines.txt"),
             Compare(f"b72_jl_{mesh}", probe72, V72 / f"{jn}_level_julia_{mesh}.txt"),
             Compare(f"b72_py_{mesh}", probe72, V72 / f"{pn}_adapter_{mesh}.txt"),
+        ]
+    probe73 = ("episode", "other")
+    for jn, pn, mesh in ((50, 54, "periodic"), (51, 55, "walled")):
+        out += [
+            Compare(f"b73_jl_{mesh}", probe73, V73 / f"{jn}_reentry_julia_{mesh}.txt"),
+            Compare(f"b73_py_{mesh}", probe73, V73 / f"{pn}_adapter_{mesh}.txt"),
         ]
     sums = V33 / "57_leaf_sums.txt"
     leaves = [
