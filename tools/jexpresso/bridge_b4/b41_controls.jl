@@ -82,7 +82,7 @@ const B41_MESHES = Dict(
     "walled" => (file="gate2d_4x4_walled.msh", blob="0d1ec56bcb456496855d1855a6d19374e0e898af"),
 )
 const B41_CASE = "advection2d_dg_bridge"
-const B41_TREE = "38a9026bf28d938aa8fc8e21bc37455afe695dfd"
+const B41_TREE = "b7a0a9952b4a5ba46e40641f36b7946ac85e5163"
 const B41_MESH = get(ENV, "B41_MESH", "")
 const B41_CASES = get(ENV, "B41_CASES", "")
 # Addresses, as fractions of the domain: B3.2's control's.
@@ -94,8 +94,8 @@ const B41_CORNER = ((0.0625, 0.0625), (0.1875, 0.0625), (0.0625, 0.1875), (0.187
 # (recipes section 8.29): the base mesh, one refine, the family merged again,
 # level 2 and level 3.
 const B41_HASHES = Dict(
-    "periodic" => (base="20acca798dbba7c9", one="a5b02bfb6b4d8871", merged="6a9b37a99651922",
-                   two="117e10b60a4e2dff", three="1d87e14969d097a"),
+    "periodic" => (base="fdb1360e50f68aab", one="72e67fe62d94429b", merged="e3ae1f0f5c9ffc04",
+                   two="2470b61847653b3d", three="308aca41206acc62"),
     "walled" => (base="52ca43e34c1e8797", one="338ec60a09e1a60a", merged="715a3f1d16982a2f",
                  two="35b6fb2971e29354", three="73dadba6dd813e9b"),
 )

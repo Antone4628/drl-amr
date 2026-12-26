@@ -73,18 +73,18 @@ const B31_G = JexpressoGlue
 const B31_CASE = "advection2d_dg_bridge"
 # Git's tree hash of the case directory and git's blob hash of each mesh file.
 # Written here and not read from the glue.
-const B31_TREE = "38a9026bf28d938aa8fc8e21bc37455afe695dfd"
+const B31_TREE = "b7a0a9952b4a5ba46e40641f36b7946ac85e5163"
 # Per mesh: the file, its blob, and per round the solution's hash and the mass
 # as the control recorded them (`21_ctl_periodic_lines.txt` and
 # `22_ctl_walled_lines.txt`, 2026-12-10). The control did not run the channel,
 # so nothing is declared there and its values print as `record` lines.
 const B31_MESHES = Dict(
     "periodic" => (file="gate2d_4x4_periodic_native.msh", blob="79072abf9e7a58d37833bc038737ba9ddb9bf53e",
-                   base=(hash="20acca798dbba7c9", mass="3.1589211927604826"),
-                   one=(hash="a5b02bfb6b4d8871", mass="3.1589211927604843"),
-                   merged=(hash="6a9b37a99651922", mass="3.158921192760484"),
-                   two=(hash="117e10b60a4e2dff", mass="3.1589211927604843"),
-                   three=(hash="1d87e14969d097a", mass="3.1589211927604843")),
+                   base=(hash="fdb1360e50f68aab", mass="3.1589211927670444"),
+                   one=(hash="72e67fe62d94429b", mass="3.1589211927670453"),
+                   merged=(hash="e3ae1f0f5c9ffc04", mass="3.1589211927670453"),
+                   two=(hash="2470b61847653b3d", mass="3.1589211927670453"),
+                   three=(hash="308aca41206acc62", mass="3.1589211927670453")),
     "walled" => (file="gate2d_4x4_walled.msh", blob="0d1ec56bcb456496855d1855a6d19374e0e898af",
                  base=(hash="52ca43e34c1e8797", mass="3.1589211927542484"),
                  one=(hash="338ec60a09e1a60a", mass="3.15892119275425"),

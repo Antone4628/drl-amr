@@ -112,7 +112,7 @@ CASE = "advection2d_dg_bridge"
 EQUATIONS = "AdvDiff"
 # Written here and not read from the glue: git's tree hash of the case
 # directory, and per mesh the file and git's blob hash of it.
-TREE = "38a9026bf28d938aa8fc8e21bc37455afe695dfd"
+TREE = "b7a0a9952b4a5ba46e40641f36b7946ac85e5163"
 MESHES = {
     "periodic": ("gate2d_4x4_periodic_native.msh", "79072abf9e7a58d37833bc038737ba9ddb9bf53e"),
     "walled": ("gate2d_4x4_walled.msh", "0d1ec56bcb456496855d1855a6d19374e0e898af"),
@@ -122,7 +122,7 @@ RECORDED = ("OPENBLAS_NUM_THREADS", "PYTHON_JULIACALL_HANDLE_SIGNALS", "JEXPRESS
 FREQ = 20
 # The digest of the default pulse on the base mesh, from bridge B7.1's
 # control (JEXPRESSO_RUN_RECIPES.md section 8.44, the reference values).
-PULSE_PINS = {"periodic": "cc82311957fa117d", "walled": "0423fbff3cc31be2"}
+PULSE_PINS = {"periodic": "e9596af8e9ae9b95", "walled": "0423fbff3cc31be2"}
 
 # The control's copy of the case: bridge B7.1's nine sets of the pulse's six
 # numbers, and the velocity of user_flux.jl.
@@ -177,12 +177,34 @@ mesh_of(run) = run.prob.p.mesh
 node_count(run) = Int(mesh_of(run).npoin)
 
 "The pulse of six numbers at one point, in the case's own order of operations."
-function pulse(p, x, y)
-    X2 = ((x - p.xc)/p.sx)^2
-    Y2 = ((y - p.yc)/p.sy)^2
-    ex = exp(-((x - p.xc)/p.sx)^2)
-    ey = exp(-((y - p.yc)/p.sy)^2)
-    return p.A*ex*ey - p.A*p.hat*((X2*ex)*ey + ex*(Y2*ey))
+function pulse(p, x, y, lo, hi, wraps)
+    ex, rx = axis_sums(x, p.xc, p.sx, lo[1], hi[1], wraps[1])
+    ey, ry = axis_sums(y, p.yc, p.sy, lo[2], hi[2], wraps[2])
+    return p.A*ex*ey - p.A*p.hat*(rx*ey + ex*ry)
+end
+
+"""
+One coordinate's two factors of the initial condition at `s`: exp(-X^2) and
+X^2 * exp(-X^2), X the distance from `center` in widths. On an axis that
+wraps each is summed over the pulse's images, in the order the case sums
+them (bridge B7.4). On a walled axis each is the pulse's alone.
+"""
+function axis_sums(s, center, width, lo, hi, wraps)
+    if !wraps
+        X2 = ((s - center)/width)^2
+        return exp(-X2), X2*exp(-X2)
+    end
+    extent = hi - lo
+    moved = lo + mod(center - lo, extent) - center
+    count = max(1, ceil(Int, width*8.6/extent))
+    bell = 0.0
+    ring = 0.0
+    for k in -count:count
+        X2 = ((s - moved - k*extent - center)/width)^2
+        bell += exp(-X2)
+        ring += X2*exp(-X2)
+    end
+    return bell, ring
 end
 
 "The pulse at every node of the run's mesh, as a solution vector, read as the case's initialize reads the nodes."
@@ -191,9 +213,11 @@ function pulse_vector(run, xc, yc, sx, sy, A, hat)
          hat = Float64(hat))
     mesh = mesh_of(run)
     u = zeros(Float64, node_count(run))
+    state = G.mesh_state(run)
+    lo, hi, wraps = state.domain_lo, state.domain_hi, state.periodic
     for e in 1:Int(mesh.nelem), j in 1:Int(mesh.ngl), i in 1:Int(mesh.ngl)
         ip = mesh.connijk[e, i, j]
-        u[ip] = pulse(p, mesh.x[ip], mesh.y[ip])
+        u[ip] = pulse(p, mesh.x[ip], mesh.y[ip], lo, hi, wraps)
     end
     return u
 end
@@ -312,11 +336,20 @@ def axis_factors(np, s, center, width, lo, hi, wraps):
     return sum(np.exp(-q) for q in squares), sum(q * np.exp(-q) for q in squares)
 
 
-def pulse_values(np, numbers, xs, ys):
-    """The pulse of six numbers at the points (xs, ys), with no image."""
+def pulse_values(np, numbers, xs, ys, lo, hi, periodic):
+    """The initial condition of six numbers at the points (xs, ys).
+
+    On a mesh with no periodic axis it is the pulse alone, in the form this
+    control has computed it since it was written. Otherwise each factor is
+    summed over the pulse's images on the axes that wrap (bridge B7.4).
+    """
     xc, yc, sx, sy, amplitude, hat = numbers
-    qx, qy = ((xs - xc) / sx) ** 2, ((ys - yc) / sy) ** 2
-    return amplitude * (1.0 - hat * (qx + qy)) * np.exp(-qx) * np.exp(-qy)
+    if not (periodic[0] or periodic[1]):
+        qx, qy = ((xs - xc) / sx) ** 2, ((ys - yc) / sy) ** 2
+        return amplitude * (1.0 - hat * (qx + qy)) * np.exp(-qx) * np.exp(-qy)
+    gx, hat_x = axis_factors(np, xs, xc, sx, lo[0], hi[0], periodic[0])
+    gy, hat_y = axis_factors(np, ys, yc, sy, lo[1], hi[1], periodic[1])
+    return amplitude * gx * gy - amplitude * hat * (hat_x * gy + gx * hat_y)
 
 
 def lagrange_lift(np, nodes, points):
@@ -456,7 +489,7 @@ def main():
 
                 xs, ys, geometry = geometry_of(run, state)
                 held_values = np.array(j["values_of"](run, held))
-                found["distance"] = float(np.abs(pulse_values(np, numbers, xs, ys) - held_values).max())
+                found["distance"] = float(np.abs(pulse_values(np, numbers, xs, ys, *geometry[4:7]) - held_values).max())
                 found["bound"] = NUMPY_BOUND * max(1.0, abs(numbers[4]))
                 before = str(j["run_digest"](run))
                 line("field", name, level, str(j["digest"](held)), before, repr(found["apart"]),

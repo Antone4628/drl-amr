@@ -37,11 +37,13 @@ and folds the true error over the samples of cadences 1, 7, n and n + 1.
 
 The expectations, written before the first run:
 
-    E1   on the base mesh at time 0 the solution vector is the free-space
-         Gaussian of this file's parameters, bit for bit at every node
-    E2   numpy's free-space Gaussian agrees with it to 1e-15, and on a
-         periodic mesh the image sum is above it at the nodes by more than 0
-         and by at most 1.5e-11: the initial condition is not the image sum
+    E1   on the base mesh at time 0 the solution vector is the exact solution
+         of this file's parameters, bit for bit at every node: the Gaussian
+         alone on a walled axis and its sum over images on a periodic one
+         (from bridge B7.4; before it, the Gaussian alone on every axis)
+    E2   numpy's exact solution at time 0 agrees with it to 1e-15, and on a
+         periodic mesh the image sum is above the Gaussian with no image at
+         the nodes by more than 0 and by at most 1.5e-11
     E3   one image a side and two give the same bits, at every Gauss point
          and every node, at each reading's time
     E4   paper values through this file's kernel: a constant 2 on a 2 by 2
@@ -100,7 +102,7 @@ CASE = "advection2d_dg_bridge"
 EQUATIONS = "AdvDiff"
 # Written here and not read from the glue: git's tree hash of the case
 # directory, and per mesh the file and git's blob hash of it.
-TREE = "38a9026bf28d938aa8fc8e21bc37455afe695dfd"
+TREE = "b7a0a9952b4a5ba46e40641f36b7946ac85e5163"
 # The parameters of the case at their defaults (bridge roadmap B7.1): the pulse it had before it took any.
 DEFAULT_IC = {"xc": 0.0, "yc": 8.0, "sx": 1.0, "sy": 1.0, "A": 1.0, "hat": 0.0}
 MESHES = {
@@ -203,18 +205,35 @@ nodal(run) = G.solution_values(run.u, run.prob.p.mesh, Int(run.prob.p.neqs))[:, 
 lgl_nodes(run) = collect(Float64, G.solver_nodes(run.built.sem))
 lgl_weights(run) = collect(Float64, G.solver_weights(run.prob.p))
 
+"""
+One axis of the case's initial condition at `s`: the Gaussian alone on a
+walled axis, and on an axis that wraps its sum over images, in the order the
+case sums them (bridge B7.4).
+"""
+function ic_axis(s, center, width, lo, hi, wraps)
+    wraps || return exp(-((s - center) / width)^2)
+    extent = hi - lo
+    moved = lo + mod(center - lo, extent) - center
+    count = max(1, ceil(Int, width * 8.6 / extent))
+    bell = 0.0
+    for k in -count:count
+        bell += exp(-((s - moved - k * extent - center) / width)^2)
+    end
+    return bell
+end
+
 "The solution vector against the case's own expression for the initial condition, node by node."
 function ic(run, A, sx, sy, yc)
     mesh = run.prob.p.mesh
     npoin = Int(mesh.npoin)
     xc = (maximum(mesh.x) + minimum(mesh.x)) / 2
+    state = G.mesh_state(run)
+    lo, hi, wraps = state.domain_lo, state.domain_hi, state.periodic
     differ = 0
     worst = 0.0
     for ip in 1:npoin
         x, y = mesh.x[ip], mesh.y[ip]
-        a1 = -((x - xc) / sx)^2
-        a2 = -((y - yc) / sy)^2
-        value = Float64(A * exp(a1) * exp(a2))
+        value = Float64(A * ic_axis(x, xc, sx, lo[1], hi[1], wraps[1]) * ic_axis(y, yc, sy, lo[2], hi[2], wraps[2]))
         held = Float64(run.u[ip])
         differ += value === held ? 0 : 1
         worst = max(worst, abs(value - held))
@@ -545,7 +564,7 @@ def main():
                     x, y = xy[:, :, :, 0], xy[:, :, :, 1]
                     free = free_space(x, y, 0.0, lo, hi)
                     above = field(x, y) - free
-                    got["numpy_off"] = repr(float(np.abs(free - values).max()))
+                    got["numpy_off"] = repr(float(np.abs(field(x, y) - values).max()))
                     got["image_least"] = repr(float(above.min()))
                     got["image_most"] = repr(float(above.max()))
                     where = np.unravel_index(int(above.argmax()), above.shape)
@@ -688,7 +707,9 @@ def main():
     walled = geometry.get("periodic") != (True, True)
 
     wrong = [key for key, got in ics.items() if got.get("differ") != "0"]
-    expect("E1_the_initial_condition_is_the_free_space_gaussian_by_bits", len(ics) == 4 and not wrong,
+    name = ("E1_the_initial_condition_is_the_free_space_gaussian_by_bits" if walled
+            else "E1_the_initial_condition_is_the_image_sum_by_bits")
+    expect(name, len(ics) == 4 and not wrong,
            "readings", len(ics), "wrong", wrong, "worst", sorted({got.get("worst") for got in ics.values()}))
 
     off = [number(got, "numpy_off") for got in ics.values()]
@@ -702,7 +723,7 @@ def main():
     else:
         ok = (len(ics) == 4 and all(v <= NUMPY_BOUND for v in off) and all(v >= 0.0 for v in least)
               and all(0.0 < v <= IMAGE_BOUND for v in most))
-        expect("E2_numpy_agrees_and_the_image_sum_is_above_the_initial_condition", ok,
+        expect("E2_numpy_agrees_and_the_image_sum_is_above_the_pulse_with_no_image", ok,
                "numpy_bound", NUMPY_BOUND, "numpy_off", max(off, default="none"), "image_bound", IMAGE_BOUND,
                "image_most", sorted(set(most)), "at", sorted({got.get("image_at") for got in ics.values()}))
 

@@ -73,7 +73,7 @@ EQUATIONS = "AdvDiff"
 # Written here and not read from the glue: git's tree hash of the case
 # directory, and per mesh the file, git's blob hash of it and whether each
 # axis is periodic.
-TREE = "38a9026bf28d938aa8fc8e21bc37455afe695dfd"
+TREE = "b7a0a9952b4a5ba46e40641f36b7946ac85e5163"
 # The parameters of the case at their defaults (bridge roadmap B7.1): the pulse it had before it took any.
 DEFAULT_IC = {"xc": 0.0, "yc": 8.0, "sx": 1.0, "sy": 1.0, "A": 1.0, "hat": 0.0}
 MESHES = {
@@ -105,8 +105,8 @@ EXPECTED = {
 # B3.1's readings of the chain from a fresh base mesh, as (hash of solution,
 # mass), from b31_marks.jl: the base mesh, then one, two and three refines.
 B31 = {
-    "periodic": (("20acca798dbba7c9", "3.1589211927604826"), ("a5b02bfb6b4d8871", "3.1589211927604843"),
-                 ("117e10b60a4e2dff", "3.1589211927604843"), ("1d87e14969d097a", "3.1589211927604843")),
+    "periodic": (("fdb1360e50f68aab", "3.1589211927670444"), ("72e67fe62d94429b", "3.1589211927670453"),
+                 ("2470b61847653b3d", "3.1589211927670453"), ("308aca41206acc62", "3.1589211927670453")),
     "walled": (("52ca43e34c1e8797", "3.1589211927542484"), ("338ec60a09e1a60a", "3.15892119275425"),
                ("35b6fb2971e29354", "3.1589211927542498"), ("73dadba6dd813e9b", "3.15892119275425")),
 }

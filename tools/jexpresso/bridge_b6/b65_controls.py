@@ -68,7 +68,7 @@ CASE = "advection2d_dg_bridge"
 EQUATIONS = "AdvDiff"
 # Written here and not read from the glue: git's tree hash of the case
 # directory, and per mesh the file and git's blob hash of it.
-TREE = "38a9026bf28d938aa8fc8e21bc37455afe695dfd"
+TREE = "b7a0a9952b4a5ba46e40641f36b7946ac85e5163"
 # The parameters of the case at their defaults (bridge roadmap B7.1): the pulse it had before it took any.
 DEFAULT_IC = {"xc": 0.0, "yc": 8.0, "sx": 1.0, "sy": 1.0, "A": 1.0, "hat": 0.0}
 MESHES = {
@@ -82,7 +82,7 @@ FREQ = 20
 ONE_STEP = 1
 # The digest of the state one interval from the base mesh ends on, from bridge
 # B6.1's control (the B6 explanation file, B6.1, beat 1, section 5).
-PINS = {"periodic": "b7c104caee87a998", "walled": "1547b6a21487faf0"}
+PINS = {"periodic": "c9b3c231c9fb66b0", "walled": "1547b6a21487faf0"}
 PLANTED = "B65 planted"
 
 # The control's own Julia lines, evaluated once in Julia's Main. They name the

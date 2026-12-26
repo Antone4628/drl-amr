@@ -41,7 +41,8 @@ sets of its initial-condition parameters (the group b71), B7.2's control
 and four processes, which reset it at a uniform level (the group b72), and
 B7.3's four processes, which run each episode again in one process and
 compare the two by bits (the group b73), with its two cost processes, which
-time a reset at each level (the group b73c).
+time a reset at each level (the group b73c), and B7.4's control, which sets
+the field a reset leaves beside the exact solution at time 0 (the group b74).
 """
 
 from __future__ import annotations
@@ -88,6 +89,7 @@ V65 = EV / "2026-12-21_b65_failure"
 V71 = EV / "2026-12-22_b71_parameters"
 V72 = EV / "2026-12-23_b72_initial_level"
 V73 = EV / "2026-12-25_b73_reentry"
+V74 = EV / "2026-12-25_b74_periodic_ic"
 COMPILED = HOME / ".julia/compiled/v1.11/Jexpresso"
 PIN_PAIR = "0w0vX_BBDxZ"
 LP = f"@:{E}:{G}:@stdlib"
@@ -137,6 +139,7 @@ CTL64 = (
 CTL65 = r"^(expect|fact|case|registry|mass|python|kept|record|result|refused|sequence_done|exit)|ERROR|signal"
 CTL71 = r"^(expect|fact|pulse|mass|solve|te|key|moved|record|result|refused|sequence_done|exit)|ERROR|signal"
 CTL72 = r"^(expect|fact|base|field|same|mass|solve|te|m3|record|result|refused|sequence_done|exit)|ERROR|signal"
+CTL74 = r"^(expect|fact|walk|record|result|refused|sequence_done|exit)|ERROR|signal"
 CHECKPOINT = (
     f"shasum -a 256 {C}/Project.toml {C}/Manifest.toml {C}/LocalPreferences.toml; "
     f"git -C {C} rev-parse --short=9 HEAD; git -C {C} status --short; "
@@ -346,6 +349,10 @@ def table() -> list[Row]:
     for mesh in meshes:
         args = ("--mesh", mesh, "--cases", K)
         rows.append(py(f"b73c_{mesh}", "b73c", P7 / "b73_cost.py", args, stage="quiet", checks=48))
+    for mesh in meshes:
+        args = ("--mesh", mesh, "--stage", "after", "--cases", K)
+        args += ("--b72-walled", V72 / "21_ctl_walled_lines.txt")
+        rows.append(py(f"b74_ctl_{mesh}", "b74", P7 / "b74_controls.py", args, host="ctl", lines=CTL74))
     lint = ["backends/jexpresso", "tests/jexpresso", "tools/jexpresso/bridge_regression.py"]
     lint += sorted(f"tools/jexpresso/{p.name}" for p in TOOLS.glob("bridge_b[2-9]") if p.is_dir())
     rows += [
@@ -445,6 +452,8 @@ def comparisons() -> tuple[list[Compare], list[Leaves]]:
             Compare(f"b73_jl_{mesh}", probe73, V73 / f"{jn}_reentry_julia_{mesh}.txt"),
             Compare(f"b73_py_{mesh}", probe73, V73 / f"{pn}_adapter_{mesh}.txt"),
         ]
+    for cn, mesh in ((20, "periodic"), (21, "walled")):
+        out.append(Compare(f"b74_ctl_{mesh}", ("expect", "fact", "walk"), V74 / f"{cn}_ctl_{mesh}_lines.txt"))
     sums = V33 / "57_leaf_sums.txt"
     leaves = [
         Leaves("leaf_sums", ("b33_periodic", "b33_walled"), ("r_harness_periodic", "r_harness_walled"), sums),

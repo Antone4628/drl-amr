@@ -110,7 +110,6 @@ const B64_POINTS = "16"
 # relative, which is the 16-point rule's own accuracy on the base mesh;
 const B64_BOUND = 1.0e-11
 const B64_ROUND = 1.0e-6
-const B64_IMAGE = 1.5e-11
 const B64_COST = Dict(0 => 1.0e-3, 3 => 2.5e-3)
 
 # --- The control's pins ------------------------------------------------------------------
@@ -260,13 +259,8 @@ function b64_case(run)
     G.solver_exact_solution!(G.solver_exact_function(), found, x, y, 0.0, state.domain_lo, state.domain_hi,
                              state.periodic)
     above = found[:, 1] .- run.u
-    if B64_MESH == "walled"
-        b31_check("T4", all(ip -> found[ip, 1] === Float64(run.u[ip]), 1:npoin),
-                  "the_exact_solution_at_time_0_has_the_solution's_bits", repr(maximum(abs, above)))
-    else
-        b31_check("T4", minimum(above) >= 0 && 0 < maximum(above) <= B64_IMAGE,
-                  "the_image_sum_is_above_the_solution_at_time_0", repr(minimum(above)), repr(maximum(above)))
-    end
+    b31_check("T4", all(ip -> found[ip, 1] === Float64(run.u[ip]), 1:npoin),
+              "the_exact_solution_at_time_0_has_the_solution's_bits", repr(maximum(abs, above)))
     b31_check("T9", G.solver_has_exact() && G.aux_names() == [B64_FIELD], "the_case_offers_true_error",
               string(G.aux_names()))
     b31_check("T9", G.error_names()[1] == ["modal", "face_jump"], "the_indicators_are_as_they_were",

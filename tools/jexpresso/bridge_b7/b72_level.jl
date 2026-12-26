@@ -60,7 +60,7 @@ const B72_G = JexpressoGlue
 const B72_CASE = "advection2d_dg_bridge"
 # Git's tree hash of the case directory and git's blob hash of each mesh
 # file. Written here and not read from the glue.
-const B72_TREE = "38a9026bf28d938aa8fc8e21bc37455afe695dfd"
+const B72_TREE = "b7a0a9952b4a5ba46e40641f36b7946ac85e5163"
 const B72_MESHES = Dict(
     "periodic" => (file="gate2d_4x4_periodic_native.msh", blob="79072abf9e7a58d37833bc038737ba9ddb9bf53e"),
     "walled" => (file="gate2d_4x4_walled.msh", blob="0d1ec56bcb456496855d1855a6d19374e0e898af"),

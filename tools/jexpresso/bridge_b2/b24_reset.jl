@@ -47,7 +47,7 @@ const B24_CASE = "advection2d_dg_bridge"
 # Git's tree hash of the case directory, as the glue's `case_tree` printed it
 # in the control, and git's blob hash of each mesh file. Written here and not
 # read from the glue.
-const B24_TREE = "38a9026bf28d938aa8fc8e21bc37455afe695dfd"
+const B24_TREE = "b7a0a9952b4a5ba46e40641f36b7946ac85e5163"
 # Per mesh: the file, its blob, the counts of the base mesh's state and the
 # hashes of the four arrays that differ between meshes, all as the control
 # recorded them (`21_` to `23_ctl_*_lines.txt`, 2026-12-10).
