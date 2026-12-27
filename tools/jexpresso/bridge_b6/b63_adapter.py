@@ -16,7 +16,7 @@ Judged here, beside the reporters' checks:
          state's, whose step count is an int, whose acc holds the names asked
          as read-only (n_active, 1) float64 views, whose mass is a read-only
          (1,) float64 view, whose aux is None exactly when none is asked, and
-         whose snapshot is None
+         whose snapshot is the frame the interval's output wrote, at the report's time
     M6   a name in aux comes back in AuxFields with the bits acc has for it in
          the same call, and a name in aux alone is absent from acc
     M7   refused, with the run as it was: the verb before a reset, a name that
@@ -135,7 +135,7 @@ def main():
     import numpy as np
 
     from backends.jexpresso.backend import JexpressoBackend
-    from contract.reports import AuxFields, IntervalReport
+    from contract.reports import AuxFields, IntervalReport, PathSnapshot
     from contract.solver_contract import REFINE
     from tools.scripted_harness import fractions
 
@@ -223,7 +223,7 @@ def main():
                 and report.mass.shape == (1,) and report.mass.dtype == np.float64
                 and not report.mass.flags.writeable
                 and (report.aux is None) == (len(aux) == 0)
-                and report.snapshot is None
+                and isinstance(report.snapshot, PathSnapshot) and report.snapshot.time == report.time
             )
             check("M4", whole, label, "the_report_is_whole", repr(report.time), report.n_substeps, len(report.acc))
             return report

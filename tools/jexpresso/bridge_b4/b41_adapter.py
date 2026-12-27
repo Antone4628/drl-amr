@@ -16,7 +16,7 @@ evidence. This script judges the signals that live here:
        a read-only view; before a reset it raises RuntimeError; a wrong
        shape, a float dtype, a bool dtype and a value outside the vocabulary
        each raise ValueError and move nothing; describe() lists dry_run and
-       no other optional verb, and the backend is a SolverBackend
+       get_snapshot, and the backend is a SolverBackend
   W4   the caller's marks are not written; marks of dtype int8 and int64,
        read-only, strided and given as a list return equal predictions
   A6   from here too: apply_marks returns the count dry_run returned, and
@@ -165,8 +165,8 @@ def main():
         # --- C4 on the Julia side, and P9 before any reset ---
         pure()
         check("P9", isinstance(backend, SolverBackend), "the_backend_is_a_solver_backend")
-        check("P9", backend.describe().optional_verbs == frozenset({"dry_run"}),
-              "describe_lists_dry_run_and_no_other_optional_verb", sorted(backend.describe().optional_verbs))
+        check("P9", backend.describe().optional_verbs == frozenset({"dry_run", "get_snapshot"}),
+              "describe_lists_dry_run_and_get_snapshot", sorted(backend.describe().optional_verbs))
         early = raised(lambda: backend.dry_run(np.zeros(16, dtype=np.int8)))
         check("P9", early == "RuntimeError", "dry_run_before_a_reset", early)
 
@@ -322,8 +322,8 @@ def main():
         corner = {address: -1 for address in CORNER}
         state = one_round("E mixed", "", 22, marks_at(state, 0, {**corner, (0.5625, 0.5625): 1}))
         check("P9", int(epoch_now()) == 22, "end", "twenty-two_epochs_and_no_dry_run_raised_one", int(epoch_now()))
-        check("P9", backend.describe().optional_verbs == frozenset({"dry_run"}), "end",
-              "describe_still_lists_dry_run_alone")
+        check("P9", backend.describe().optional_verbs == frozenset({"dry_run", "get_snapshot"}), "end",
+              "describe_still_lists_the_two")
         return int(close())
 
     julia_failed = -1

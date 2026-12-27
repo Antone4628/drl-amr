@@ -134,6 +134,10 @@ class DryGlue:
     def ic_table(self):
         return types.SimpleNamespace(names=(), low=(), high=(), default=())
 
+    def get_snapshot(self, run, *, write=False):
+        return types.SimpleNamespace(path="/out/iter_1.pvtu", directory="/out", frame_index=1, time=0.0,
+                                     mesh_epoch=0, n_active=1, pre_adapt=False, checkpoint="")
+
     def handles(self) -> dict:
         return {name: getattr(self, name) for name in session.GLUE_NAMES}
 
@@ -160,9 +164,9 @@ def test_dry_run_is_one_of_the_names_the_session_fetches():
     assert "dry_run" in session.GLUE_NAMES
 
 
-def test_dry_run_is_the_one_optional_verb_that_describe_lists(backend):
+def test_dry_run_is_an_optional_verb_that_describe_lists(backend):
     assert "dry_run" in OPTIONAL_VERBS
-    assert backend.describe().optional_verbs == frozenset({"dry_run"})
+    assert backend.describe().optional_verbs == frozenset({"dry_run", "get_snapshot"})
     assert isinstance(backend, SolverBackend)
 
 

@@ -44,7 +44,8 @@ compare the two by bits (the group b73), with its two cost processes, which
 time a reset at each level (the group b73c), and B7.4's control, which sets
 the field a reset leaves beside the exact solution at time 0 (the group b74),
 and B8.1's control and four processes, which start runs with output off and
-set them beside runs with output on (the group b81).
+set them beside runs with output on (the group b81), and B8.2's four
+processes, which ask for frames on demand and read them (the group b82).
 """
 
 from __future__ import annotations
@@ -93,6 +94,7 @@ V72 = EV / "2026-12-23_b72_initial_level"
 V73 = EV / "2026-12-25_b73_reentry"
 V74 = EV / "2026-12-25_b74_periodic_ic"
 V81 = EV / "2026-12-26_b81_output_control"
+V82 = EV / "2026-12-27_b82_snapshot"
 COMPILED = HOME / ".julia/compiled/v1.11/Jexpresso"
 PIN_PAIR = "0w0vX_BBDxZ"
 LP = f"@:{E}:{G}:@stdlib"
@@ -367,6 +369,13 @@ def table() -> list[Row]:
         rows.append(jl(f"b81_jl_{mesh}", "b81", P8 / "b81_output.jl", env, after=(control,), checks=54))
         args = ("--mesh", mesh, "--cases", K, "--control", pinned, "--b71", b71, "--b72", b72)
         rows.append(py(f"b81_py_{mesh}", "b81", P8 / "b81_adapter.py", args, after=(control,), checks=37))
+    for mesh, number in (("periodic", 20), ("walled", 21)):
+        # B8.1's banked control lines pin the intervals, so these rows wait on no control of this run.
+        b71, b72, b81 = (str(folder / f"{number}_ctl_{mesh}_lines.txt") for folder in (V71, V72, V81))
+        env = (("B82_MESH", mesh), ("B82_CASES", str(K)), ("B82_CONTROL", b81))
+        rows.append(jl(f"b82_jl_{mesh}", "b82", P8 / "b82_snapshot.jl", env, checks=31))
+        args = ("--mesh", mesh, "--cases", K, "--b71", b71, "--b72", b72)
+        rows.append(py(f"b82_py_{mesh}", "b82", P8 / "b82_adapter.py", args, checks=51))
     lint = ["backends/jexpresso", "tests/jexpresso", "tools/jexpresso/bridge_regression.py"]
     lint += sorted(f"tools/jexpresso/{p.name}" for p in TOOLS.glob("bridge_b[2-9]") if p.is_dir())
     rows += [
@@ -474,6 +483,11 @@ def comparisons() -> tuple[list[Compare], list[Leaves]]:
             Compare(f"b81_ctl_{mesh}", control81, V81 / f"{cn}_ctl_{mesh}_lines.txt"),
             Compare(f"b81_jl_{mesh}", ("episode", "pin"), V81 / f"{jn}_output_julia_{mesh}.txt"),
             Compare(f"b81_py_{mesh}", ("walk", "pin"), V81 / f"{pn}_adapter_{mesh}.txt"),
+        ]
+    for jn, pn, mesh in ((50, 54, "periodic"), (51, 55, "walled")):
+        out += [
+            Compare(f"b82_jl_{mesh}", ("frame", "pin"), V82 / f"{jn}_snapshot_julia_{mesh}.txt"),
+            Compare(f"b82_py_{mesh}", ("frame", "pin"), V82 / f"{pn}_adapter_{mesh}.txt"),
         ]
     sums = V33 / "57_leaf_sums.txt"
     leaves = [

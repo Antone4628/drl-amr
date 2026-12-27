@@ -30,6 +30,8 @@
 # Read for the contract's reset at a level (B7.2): the initial condition the
 # parameters of a problem were built with.
 # Built for output control (B8.1): a callback set that holds no callback.
+# Changed for the frame on demand (B8.2): the frame writer takes the directory
+# it writes into.
 
 "The root directory of the Jexpresso source this process loaded."
 jexpresso_root() = pkgdir(Jexpresso)
@@ -364,15 +366,20 @@ solver_first_frame(inputs::Dict) =
 Write one frame: the `write_output` call of `TimeIntegrators.jl` lines 293 to
 309 (the initial frame) and 437 to 450 (the callback), which differ only in
 where the state comes from.
+
+`directory` is where the frame's files go: `iter_<frame>.pvtu` and, beside it,
+the directory `iter_<frame>`. It is the run's output directory unless the
+caller names another, as a frame written on demand does (bridge roadmap B8.2).
+The writer copies the solution into `params.uaux` before it writes the file.
 """
-function solver_write_frame(params, u, time, frame::Integer, inputs::Dict)
+function solver_write_frame(params, u, time, frame::Integer, inputs::Dict; directory=inputs[:output_dir])
     dsgs = inputs[:lvisc] == true &&
         (params.VT == Jexpresso.DSGS() || params.VT == Jexpresso.DSGS_MHD() || params.VT == Jexpresso.DSGS_SW())
     Base.invokelatest(Jexpresso.write_output, params.SD, u, params.uaux, time, frame,
         params.mesh, params.mp,
         params.connijk_original, params.poin_in_bdy_face_original,
         params.x_original, params.y_original, params.z_original,
-        inputs[:output_dir], inputs,
+        String(directory), inputs,
         params.qp.qvars, params.qp.qoutvars,
         inputs[:outformat];
         nvar=params.qp.neqs, qexact=params.qp.qe,

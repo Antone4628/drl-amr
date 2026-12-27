@@ -2,7 +2,7 @@
 
 JexpressoBackend speaks the nine verbs of contract.backend.SolverBackend
 (SOLVER_CONTRACT_V2 section 6) on one Jexpresso case held in this process
-through juliacall. Seven verbs are built: describe, get_state and a reset onto
+through juliacall. Eight verbs are built: describe, get_state and a reset onto
 the base mesh (bridge roadmap B2.4) that takes the case's initial-condition
 parameters (B7.1) and a uniform starting level (B7.2), apply_marks, which
 applies one round of
@@ -16,10 +16,12 @@ variable's mass at its end (B6.3) and, in aux, the training-only fields the
 case offers, the true error among them (B6.4).
 A round or an interval that fails inside the solver raises the contract's
 BackendFailure and ends the episode: every verb but describe and reset then
-raises until a reset (B6.5). The other two raise NotImplementedError:
-get_snapshot until its phase builds it, and reinitialize_ic, which this
-backend does not offer. The private _advance and _accumulated are
-step_interval with fewer returns, kept for the probes of B6.1 and B6.2.
+raises until a reset (B6.5).
+get_snapshot returns a frame on disk as a PathSnapshot: one written on demand
+into a directory of its own, or the last one written in the episode (B8.2).
+reinitialize_ic raises NotImplementedError: this backend does not offer it.
+The private _advance and _accumulated are step_interval with fewer returns,
+kept for the probes of B6.1 and B6.2.
 
 A backend built with output=False writes no frame and no checkpoint: its own
 first start and every reset tell the glue so (B8.1). Output is on by default.
@@ -96,6 +98,24 @@ def to_report(record) -> AdaptReport:
     """
     views = {name: np.asarray(getattr(record, name)) for name in REPORT_ARRAYS}
     return AdaptReport(epoch_old=int(record.epoch_old), epoch_new=int(record.epoch_new), **views)
+
+
+def to_snapshot(record) -> PathSnapshot:
+    """The contract's PathSnapshot from the glue's FrameRecord.
+
+    The glue's directory is the contract's output_dir, and its empty
+    checkpoint text is the contract's None.
+    """
+    return PathSnapshot(
+        path=str(record.path),
+        output_dir=str(record.directory),
+        frame_index=int(record.frame_index),
+        time=float(record.time),
+        mesh_epoch=int(record.mesh_epoch),
+        n_active=int(record.n_active),
+        pre_adapt=bool(record.pre_adapt),
+        checkpoint_path=str(record.checkpoint) or None,
+    )
 
 
 def check_marks(marks, n_active: int) -> np.ndarray:
@@ -190,7 +210,7 @@ class JexpressoBackend:
             reductions=tuple(str(name) for name in reductions),
             aux_fields=tuple(str(name) for name in aux_fields),
             ic_params=ic_params,
-            optional_verbs=frozenset({"dry_run"}),
+            optional_verbs=frozenset({"dry_run", "get_snapshot"}),
         )
         self._episode = False
 
@@ -412,8 +432,9 @@ class JexpressoBackend:
         serves every name. mesh_epoch does not rise. An interval with no round
         since the last one is legal: the glue poses its problem again.
 
-        Not built yet: a frame written during the interval is not returned as
-        a snapshot (B8).
+        snapshot is the last frame the solver's own output wrote during the
+        interval, or None when it wrote none, which is every interval of a
+        backend built with output off.
 
         Returns:
             An IntervalReport. acc holds the names of accumulate in the order
@@ -421,7 +442,8 @@ class JexpressoBackend:
             holds the names of aux likewise, or is None when none is asked. A
             name asked in both is sampled once and is the same array in both.
             mass is (nvar,) float64. Every array is a read-only view of an
-            array the glue made for this call. snapshot is None.
+            array the glue made for this call. snapshot is a PathSnapshot or
+            None.
 
         Raises:
             RuntimeError: If no episode has begun.
@@ -458,12 +480,15 @@ class JexpressoBackend:
             arrays[name] = view
         mass = np.asarray(record.mass)
         mass.flags.writeable = False
+        # A record with no frame field reads as an interval that wrote no frame.
+        frame = getattr(record, "frame", None)
         return IntervalReport(
             time=float(record.time),
             n_substeps=int(record.n_substeps),
             acc={name: arrays[name] for name in acc_names},
             mass=mass,
             aux=AuxFields(fields={name: arrays[name] for name in aux_names}) if aux_names else None,
+            snapshot=None if frame is None else to_snapshot(frame),
         )
 
     def _advance(self) -> tuple[float, int]:
@@ -487,11 +512,40 @@ class JexpressoBackend:
         report = self.step_interval(accumulate, reduction, cadence)
         return report.time, report.n_substeps, dict(report.acc)
 
-    # --- Verbs not built yet -------------------------------------------------
+    # --- The snapshot ----------------------------------------------------------
 
     def get_snapshot(self, write: bool = False) -> PathSnapshot:
-        """Not built: bridge roadmap B8."""
-        raise NotImplementedError("get_snapshot: built at bridge roadmap B8")
+        """Return a frame on disk, writing one first if write is True.
+
+        With write=True the glue writes the current solution, on the current
+        mesh and at the current time, into a directory of its own under the
+        run's output directory, numbered by a count that is never reused. It
+        works with the backend's output on or off. With write=False nothing
+        is written, and the last frame of the episode is returned: the frame
+        the reset wrote, a frame an interval's output wrote, or one written
+        on demand, whichever came last. The state, mesh_epoch and time do not
+        change either way.
+
+        Returns:
+            A PathSnapshot. Its output_dir is the directory a tool reads as a
+            run directory, and its mesh_epoch says which mesh the frame shows,
+            which may be older than the current one.
+
+        Raises:
+            ValueError: If write is not True or False.
+            RuntimeError: If no episode has begun, or if write is False and
+                no frame has been written in this episode.
+        """
+        if not isinstance(write, bool):
+            raise ValueError(f"write: {write!r}, expected True or False")
+        if not self._episode:
+            raise RuntimeError("no episode: call reset first")
+        record = self._glue["get_snapshot"](self._run, write=write)
+        if record is None:
+            raise RuntimeError("no frame: none was written in this episode, call get_snapshot(write=True)")
+        return to_snapshot(record)
+
+    # --- A verb not offered ----------------------------------------------------
 
     def reinitialize_ic(self) -> None:
         """Not offered: training does not call it."""

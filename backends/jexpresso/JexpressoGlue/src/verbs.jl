@@ -20,6 +20,11 @@
 # episode writes no frame and no checkpoint. With it true, a reset at a level
 # writes the frame at the initial time again, on the refined mesh.
 #
+# A frame can be asked for at any time (B8.2; sections 5.5 and 6.1):
+# `get_snapshot` writes one into a directory of its own, or returns the last
+# one written in the episode. A reset and an interval note the frames the
+# solver's own output wrote.
+#
 # A verb is what raises the contract's `mesh_epoch`. The loop's own functions
 # (`start_run`, `advance!`, `adapt!`, `replay!`) never do, so a run driven
 # through them alone, the replay regression's among them, reads epoch 0, and
@@ -33,6 +38,72 @@ const MESH_EPOCH = Ref(0)
 
 "The contract's `mesh_epoch` now: how many verbs have given this process a new mesh."
 mesh_epoch() = MESH_EPOCH[]
+
+
+"""
+One frame on disk (the solver contract v2, section 5.5): its `.pvtu` file, the
+directory that holds it, which a tool reads as a run directory, the frame's
+number in that directory, its time, and the `mesh_epoch` and the element count
+of the mesh it shows. `pre_adapt` is true for a frame the solver's own output
+wrote at an episode's start or at an interval's end, the times a round can
+follow. `checkpoint` is the forest's checkpoint written with the frame, or the
+empty string. It is built by keyword.
+"""
+Base.@kwdef struct FrameRecord
+    path::String
+    directory::String
+    frame_index::Int
+    time::Float64
+    mesh_epoch::Int
+    n_active::Int
+    pre_adapt::Bool
+    checkpoint::String
+end
+
+"The run whose frame was noted last, with that frame, or `nothing`. Only a verb sets it."
+const LAST_FRAME = Ref{Union{Nothing,Tuple{RunningCase,FrameRecord}}}(nothing)
+
+"How many frames this process has written on demand. Never rewound, so no number is used twice."
+const SNAPSHOT_COUNT = Ref(0)
+
+"The directory under a run's output directory that holds the frames written on demand."
+const SNAPSHOT_DIR = "snapshots"
+
+"""
+    output_frame(run, index, time, pre_adapt, with_checkpoint)
+
+The record of frame `index`, which the solver's own output wrote at `time`
+into the run's output directory, on the mesh the run is on now. With
+`with_checkpoint` the record names the forest's checkpoint beside the frame
+when that file exists.
+"""
+function output_frame(run::RunningCase, index::Integer, time::Real, pre_adapt::Bool, with_checkpoint::Bool)
+    directory = abspath(String(run_inputs(run)[:output_dir]))
+    checkpoint = joinpath(directory, "iter_$(index)", "iter_$(index).p4est")
+    return FrameRecord(path=joinpath(directory, "iter_$(index).pvtu"), directory=directory,
+        frame_index=Int(index), time=Float64(time), mesh_epoch=MESH_EPOCH[],
+        n_active=mesh_counts(run_mesh(run)).nelem, pre_adapt=pre_adapt,
+        checkpoint=(with_checkpoint && isfile(checkpoint)) ? checkpoint : "")
+end
+
+"""
+    note_start_frame!(run)
+
+Note the frame at the initial time as the last frame of the episode `run`
+begins. A run started with output off, or on a deck that sets
+`:lwrite_initial` to false, wrote none, and the note is cleared. A reset calls
+it last, after `mesh_epoch` has risen and after a reset at a level has written
+the frame again on the refined mesh.
+"""
+function note_start_frame!(run::RunningCase)
+    inputs = run_inputs(run)
+    if run.output && get(inputs, :lwrite_initial, true) == true
+        LAST_FRAME[] = (run, output_frame(run, solver_first_frame(inputs), inputs[:tinit], true, false))
+    else
+        LAST_FRAME[] = nothing
+    end
+    return nothing
+end
 
 """
     check_base_mesh(levels)
@@ -268,6 +339,7 @@ function reset_run(case::LoadedCase; amr_freq::Integer, ic=nothing, initial_leve
         end
     end
     MESH_EPOCH[] += 1
+    note_start_frame!(run)
     return run
 end
 
@@ -479,7 +551,9 @@ took over the interval, the step it was handed, the maximum over the
 interval's samples of each indicator asked for, one `(n_active, n_comp)`
 matrix per name in the order asked, the number of samples, and the mass of
 each variable at the time reached, one entry per variable. With no indicator
-asked for, `acc` is empty and `n_samples` is 0. It is built by keyword.
+asked for, `acc` is empty and `n_samples` is 0. `frame` is the last frame the
+solver's own output wrote during the interval, or `nothing`. It is built by
+keyword.
 """
 Base.@kwdef struct IntervalRecord
     time::Float64
@@ -488,6 +562,7 @@ Base.@kwdef struct IntervalRecord
     acc::Vector{Matrix{Float64}}
     n_samples::Int
     mass::Vector{Float64}
+    frame::Union{Nothing,FrameRecord} = nothing
 end
 
 """
@@ -646,6 +721,10 @@ from the solution the interval ends on (`solution_masses`). On a periodic
 mesh the interval conserves it to rounding. Nothing is read at the
 interval's start.
 
+`frame` is the last frame the solver's own output wrote during the interval,
+with `pre_adapt` true when its time is the interval's end. It is `nothing`
+for an interval with no output time in it and for a run with output off.
+
 `mesh_epoch` does not move and no adapt is counted.
 
 Refused, with nothing changed: a replaced or a broken run; a run that has
@@ -690,6 +769,7 @@ function step_interval(run::RunningCase, accumulate, reduction, cadence)
         end
     end
     run.prob.tspan[1] == run.time || repose!(run)
+    frame_before = run.frame[]
     solution = advance!(run; sampler=sampler)
     steps = solver_steps(solution)
     if !isempty(names) && steps % every != 0
@@ -702,8 +782,67 @@ function step_interval(run::RunningCase, accumulate, reduction, cadence)
     mass = guard_run(run, "mass") do
         check_masses(solution_masses(run.u, solver_mass_matrix(params), solver_nvar(params)))
     end
+    # The output callback sets the run's frame counter to the index of the
+    # output time it fires at, so a counter that moved names the last frame
+    # this interval wrote.
+    frame = nothing
+    if run.output && run.frame[] != frame_before
+        index = run.frame[]
+        time = Float64(run_inputs(run)[:diagnostics_at_times][index])
+        frame = output_frame(run, index, time, time == run.time, true)
+        LAST_FRAME[] = (run, frame)
+    end
     return IntervalRecord(time=run.time, n_substeps=steps, dt=Float64(run.steps[end]),
-                          acc=kept[], n_samples=samples[], mass=mass)
+                          acc=kept[], n_samples=samples[], mass=mass, frame=frame)
 end
 
 step_interval(run::RunningCase) = step_interval(run, String[], "scalar", 1)
+
+
+"""
+    get_snapshot(run; write=false)
+
+A frame of the run, as a `FrameRecord`.
+
+With `write=true` the run's solution is written now, on the mesh the run is
+on and at the run's time, into a directory of its own:
+`snapshots/snap_NNNN` under the run's output directory, where `NNNN` is the
+frame's number. The numbers count the frames this process has written on
+demand, from 1, across resets. The frame is not listed in `simulation.pvd`
+and has no checkpoint. It becomes the last frame of the episode.
+
+With `write=false` nothing is written. The last frame noted for this run is
+returned: the frame at the initial time, a frame an interval's output wrote,
+or one written on demand, whichever came last. `nothing` is returned when
+the episode has none, which is a run with output off before its first frame
+on demand.
+
+The run's solution, its mesh, `mesh_epoch` and its time do not change. The
+writer copies the solution into the parameters' `uaux`, which every reader
+of that array fills again before it reads.
+
+Refused: a replaced or a broken run, and a `write` that is not `true` or
+`false`. When the writer throws or leaves no file, the count does not move
+and the run is not marked broken.
+"""
+function get_snapshot(run::RunningCase; write=false)
+    check_current(run)
+    write isa Bool || error("write is $(repr(write)); get_snapshot takes true or false.")
+    if !write
+        noted = LAST_FRAME[]
+        return (noted !== nothing && noted[1] === run) ? noted[2] : nothing
+    end
+    inputs = run_inputs(run)
+    number = SNAPSHOT_COUNT[] + 1
+    directory = joinpath(abspath(String(inputs[:output_dir])), SNAPSHOT_DIR, "snap_" * lpad(number, 4, '0'))
+    mkpath(directory)
+    solver_write_frame(run.prob.p, run.u, run.time, number, inputs; directory=directory)
+    path = joinpath(directory, "iter_$(number).pvtu")
+    isfile(path) || error("The writer left no file at $path.")
+    SNAPSHOT_COUNT[] = number
+    frame = FrameRecord(path=path, directory=directory, frame_index=number, time=run.time,
+        mesh_epoch=MESH_EPOCH[], n_active=mesh_counts(run_mesh(run)).nelem,
+        pre_adapt=false, checkpoint="")
+    LAST_FRAME[] = (run, frame)
+    return frame
+end

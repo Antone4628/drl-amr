@@ -15,7 +15,7 @@ Judged here, beside the reporters' checks:
 
     T6   the report is whole: acc holds the indicators asked and no auxiliary
          field, aux is an AuxFields that holds true_error as a read-only
-         (n_active, 1) float64 view, mass is (1,) and snapshot is None; under
+         (n_active, 1) float64 view, mass is (1,) and snapshot is the frame written at the report's time; under
          per_variable the column is the scalar one; an indicator asked in
          both lists is one array in both
     T7   refused, with the run as it was and the glue not called: the verb
@@ -145,7 +145,7 @@ def main():
     import numpy as np
 
     from backends.jexpresso.backend import JexpressoBackend
-    from contract.reports import AuxFields, IntervalReport
+    from contract.reports import AuxFields, IntervalReport, PathSnapshot
     from contract.solver_contract import REFINE
     from tools.scripted_harness import fractions
 
@@ -230,7 +230,8 @@ def main():
                 and list(fields) == list(dict.fromkeys(aux))
                 and all(a.shape == (state.n_active, 1) and a.dtype == np.float64 and not a.flags.writeable
                         for a in arrays)
-                and report.mass.shape == (1,) and report.snapshot is None
+                and report.mass.shape == (1,) and isinstance(report.snapshot, PathSnapshot)
+                and report.snapshot.time == report.time
             )
             check("T6", whole, label, "the_report_is_whole_and_true_error_is_in_aux_alone", list(report.acc),
                   list(fields))

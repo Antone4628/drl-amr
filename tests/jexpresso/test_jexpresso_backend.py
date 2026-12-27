@@ -139,6 +139,10 @@ class FakeGlue:
     def ic_table(self):
         return types.SimpleNamespace(names=(), low=(), high=(), default=())
 
+    def get_snapshot(self, run, *, write=False):
+        return types.SimpleNamespace(path="/out/iter_1.pvtu", directory="/out", frame_index=1, time=0.0,
+                                     mesh_epoch=0, n_active=1, pre_adapt=False, checkpoint="")
+
     def handles(self) -> dict:
         return {name: getattr(self, name) for name in session.GLUE_NAMES}
 
@@ -221,7 +225,7 @@ def test_describe_needs_no_reset_and_is_read_from_the_first_start(backend):
     assert (info.ndim, info.nvar, info.max_level) == (2, 1, 3)
     assert info.indicators == () and info.reductions == ("scalar", "per_variable")
     assert dict(info.ic_params) == {}
-    assert info.optional_verbs == frozenset({"dry_run"})
+    assert info.optional_verbs == frozenset({"dry_run", "get_snapshot"})
 
 
 def test_describe_calls_nothing(fake, backend):
@@ -239,10 +243,9 @@ def test_get_state_before_reset_raises(backend):
 @pytest.mark.parametrize(
     "call",
     [
-        lambda b: b.get_snapshot(),
         lambda b: b.reinitialize_ic(),
     ],
-    ids=["get_snapshot", "reinitialize_ic"],
+    ids=["reinitialize_ic"],
 )
 def test_verbs_not_built_raise(backend, call):
     backend.reset({}, amr_freq=1, initial_level=0)
@@ -345,10 +348,11 @@ def test_arrays_names_every_array_field_of_the_state():
 
 # --- session: the refusals that need no Julia ---------------------------------------
 
-def test_glue_names_are_the_fourteen_the_backend_calls():
+def test_glue_names_are_the_fifteen_the_backend_calls():
     assert session.GLUE_NAMES == (
         "load_case", "build_mesh", "start_run", "reset_run", "mesh_state", "apply_marks", "adapt_report", "dry_run",
         "error_names", "aux_names", "compute_error", "step_interval", "failure_message", "ic_table",
+        "get_snapshot",
     )
 
 

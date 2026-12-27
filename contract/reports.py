@@ -100,7 +100,10 @@ class PathSnapshot:
 
     Fields:
         path: The frame's file (a .pvtu for Jexpresso).
-        output_dir: The run's output directory.
+        output_dir: The directory that holds the frame, which a tool reads as
+            a run directory. For Jexpresso it is the run's output directory
+            for a frame the solver's own output wrote, and a directory of its
+            own for a frame written on demand.
         frame_index: The frame's index within the run.
         time: Physical time of the frame.
         mesh_epoch: The mesh the frame shows.

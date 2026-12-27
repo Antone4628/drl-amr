@@ -146,6 +146,10 @@ class AdvanceGlue:
     def ic_table(self):
         return types.SimpleNamespace(names=(), low=(), high=(), default=())
 
+    def get_snapshot(self, run, *, write=False):
+        return types.SimpleNamespace(path="/out/iter_1.pvtu", directory="/out", frame_index=1, time=0.0,
+                                     mesh_epoch=0, n_active=1, pre_adapt=False, checkpoint="")
+
     def handles(self) -> dict:
         return {name: getattr(self, name) for name in session.GLUE_NAMES}
 
@@ -180,7 +184,7 @@ def test_advance_is_the_public_verb_with_nothing_accumulated(glue, started):
 
 
 def test_describe_is_unchanged_by_the_private_method(backend):
-    assert backend.describe().optional_verbs == frozenset({"dry_run"})
+    assert backend.describe().optional_verbs == frozenset({"dry_run", "get_snapshot"})
     assert isinstance(backend, SolverBackend)
 
 

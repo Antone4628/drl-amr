@@ -114,6 +114,10 @@ class FakeGlue:
 
     apply_marks = adapt_report = dry_run = compute_error = step_interval = unused
 
+    def get_snapshot(self, run, *, write=False):
+        return types.SimpleNamespace(path="/out/iter_1.pvtu", directory="/out", frame_index=1, time=0.0,
+                                     mesh_epoch=0, n_active=1, pre_adapt=False, checkpoint="")
+
     def handles(self) -> dict:
         return {name: getattr(self, name) for name in session.GLUE_NAMES}
 

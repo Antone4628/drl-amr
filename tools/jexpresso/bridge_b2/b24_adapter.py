@@ -11,9 +11,10 @@ with the plain-Julia process's. This script judges the signals that live here:
 
   P1   the backend is a SolverBackend, and describe() before any reset is
        ndim 2, nvar 1, max_level 3, the two indicators, the two reductions and
-       dry_run the one optional verb offered
+       dry_run and get_snapshot the two optional verbs offered
   P2   get_state and compute_error before the first reset raise RuntimeError,
-       and each of the two verbs not built raises NotImplementedError
+       get_snapshot before a reset raises RuntimeError too, and
+       reinitialize_ic raises NotImplementedError
   P3   reset refuses a non-empty ic, an amr_freq of 0 and an initial_level of
        -1 or 4 with ValueError, and none of the four moves mesh_epoch
   S4   reset returns a contract SolverState whose arrays are frozen views;
@@ -56,7 +57,7 @@ MESHES = {
     "channel": ("gate2d_4x4_channel_native.msh", "dc462d1d17d2d52794c500a407bdec8823d45c0f", (True, False)),
 }
 RECORDED = ("OPENBLAS_NUM_THREADS", "PYTHON_JULIACALL_HANDLE_SIGNALS", "JEXPRESSO_GLUE_UNVERIFIED", "BRIDGE_MESH")
-NOT_BUILT = ("get_snapshot", "reinitialize_ic")
+NOT_BUILT = ("reinitialize_ic",)
 
 
 def line(*parts):
@@ -151,8 +152,8 @@ def main():
         check("P1", (info.ndim, info.nvar, info.max_level) == (2, 1, 3), "ndim_nvar_max_level",
               info.ndim, info.nvar, info.max_level)
         nothing_offered = (info.indicators, info.reductions, dict(info.ic_params), info.optional_verbs) == (
-            ("modal", "face_jump"), ("scalar", "per_variable"), IC_BOUNDS, frozenset({"dry_run"}))
-        check("P1", nothing_offered, "two_indicators_six_ic_params_two_reductions_and_dry_run_the_one_optional_verb")
+            ("modal", "face_jump"), ("scalar", "per_variable"), IC_BOUNDS, frozenset({"dry_run", "get_snapshot"}))
+        check("P1", nothing_offered, "two_indicators_six_ic_params_two_reductions_and_the_two_optional_verbs")
         check("P1", int(reading("zero", backend._run)) == 0, "the_constructor's_start_is_epoch_0")
 
         # --- P2: no episode yet, and the verbs not built ---
@@ -169,6 +170,8 @@ def main():
               raised(calls["compute_error"]))
         for name in NOT_BUILT:
             check("P2", raised(calls[name]) == "NotImplementedError", name, raised(calls[name]))
+        check("P2", raised(calls["get_snapshot"]) == "RuntimeError", "get_snapshot_before_reset",
+              raised(calls["get_snapshot"]))
 
         # --- P3: refused resets, which move nothing ---
         def refusals(label, epoch):

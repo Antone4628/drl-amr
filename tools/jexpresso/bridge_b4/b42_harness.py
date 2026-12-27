@@ -24,7 +24,7 @@ Each script runs on the mock quad backend first, in this process.
        file is the pinned one, and the three tampered mocks are found by
        dry_run.count, by dry_run.realized, and by dry_run.changed with
        report.epochs, each at both steps
-  O2   describe().optional_verbs is exactly dry_run, before any reset and at
+  O2   describe().optional_verbs is dry_run and get_snapshot, before any reset and at
        the end, and the backend is a SolverBackend
   H6   run_scripts on the adapter returns no finding for any script
   D5   no script has a skipped check, and harness.json lists none
@@ -96,7 +96,7 @@ TAMPER_RULES = {
     "flags_off": [(1, "dry_run.realized"), (2, "dry_run.realized")],
     "adapting": [(1, "dry_run.changed"), (1, "report.epochs"), (2, "dry_run.changed"), (2, "report.epochs")],
 }
-VERBS = frozenset({"dry_run"})
+VERBS = frozenset({"dry_run", "get_snapshot"})
 
 
 def line(*parts):
@@ -308,7 +308,7 @@ def main():
 
         # --- O2: what the backend offers, before any reset ---
         check("O2", isinstance(adapter, SolverBackend), "the_backend_is_a_solver_backend")
-        check("O2", adapter.describe().optional_verbs == VERBS, "describe_lists_dry_run_and_no_other_optional_verb",
+        check("O2", adapter.describe().optional_verbs == VERBS, "describe_lists_dry_run_and_get_snapshot",
               sorted(adapter.describe().optional_verbs))
 
         after_one, after_two, after_three = EPOCHS[args.mesh]
@@ -401,7 +401,7 @@ def main():
         check("F7", int(epoch_now()) == after_three, "mesh_epoch_after_pass_3", int(epoch_now()))
 
         # --- O2 and G6: the backend at the end ---
-        check("O2", adapter.describe().optional_verbs == VERBS, "end", "describe_still_lists_dry_run_alone")
+        check("O2", adapter.describe().optional_verbs == VERBS, "end", "describe_still_lists_the_two")
         state = adapter.get_state()
         check("G6", (state.mesh_epoch, state.n_active) == (after_three, LAST_COUNT[args.mesh]),
               "get_state_at_the_last_epoch", state.mesh_epoch, state.n_active)
