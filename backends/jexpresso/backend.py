@@ -21,6 +21,9 @@ get_snapshot until its phase builds it, and reinitialize_ic, which this
 backend does not offer. The private _advance and _accumulated are
 step_interval with fewer returns, kept for the probes of B6.1 and B6.2.
 
+A backend built with output=False writes no frame and no checkpoint: its own
+first start and every reset tell the glue so (B8.1). Output is on by default.
+
 The backend never imports juliacall. An entry script starts Julia and fetches
 the glue's functions (backends/jexpresso/session.py) and hands them in, so a
 test can hand in plain Python functions instead.
@@ -133,10 +136,13 @@ class JexpressoBackend:
         equations: The name run_case takes first, such as "AdvDiff".
         expected_tree: Git's tree hash of the case directory.
         expected_mesh_blob: Git's blob hash of the deck's mesh file.
+        output: Whether the solver writes frames and checkpoints as it runs.
+            True by default. Training passes False (bridge roadmap B8.1).
 
     Raises:
         RuntimeError: If called off the main thread, or from a working
             directory with no meshes in it.
+        ValueError: If output is not True or False.
     """
 
     def __init__(
@@ -147,11 +153,15 @@ class JexpressoBackend:
         equations: str,
         expected_tree: str,
         expected_mesh_blob: str,
+        output: bool = True,
     ) -> None:
         if threading.current_thread() is not threading.main_thread():
             raise RuntimeError("JexpressoBackend: Julia is called from the main thread only")
         if not Path("meshes").is_dir():
             raise RuntimeError(f"JexpressoBackend: no meshes directory in {Path.cwd()}")
+        if not isinstance(output, bool):
+            raise ValueError(f"output: {output!r}, expected True or False")
+        self._output = output
         self._glue = dict(glue)
         self._case = self._glue["load_case"](
             str(case_dir),
@@ -160,7 +170,10 @@ class JexpressoBackend:
             expected_mesh_blob=expected_mesh_blob,
         )
         built = self._glue["build_mesh"](self._case)
-        self._run = self._glue["start_run"](built)
+        # The keyword reaches the glue only when output is off, so with output
+        # on the call is the one made before B8.1.
+        start = {} if output else {"output": False}
+        self._run = self._glue["start_run"](built, **start)
         first = self._glue["mesh_state"](self._run)
         indicators, reductions = self._glue["error_names"]()
         aux_fields = self._glue["aux_names"]()
@@ -199,6 +212,7 @@ class JexpressoBackend:
         is checked before anything changes. The values of ic reach the case
         through the glue: its initial condition and its exact solution read
         the same ones.
+        With the backend's output off the episode writes no frame.
 
         Args:
             ic: One float per name in describe().ic_params, within its
@@ -231,6 +245,8 @@ class JexpressoBackend:
             keywords["ic"] = np.array([float(ic[name]) for name in params], dtype=np.float64)
         if initial_level > 0:
             keywords["initial_level"] = int(initial_level)
+        if not self._output:
+            keywords["output"] = False
         # A reset that throws inside the glue leaves no episode: the run it
         # replaced is dead, and the new one may be marked broken.
         self._episode = False

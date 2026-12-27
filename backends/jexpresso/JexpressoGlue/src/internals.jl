@@ -29,6 +29,7 @@
 # table of initial-condition parameters, by its name.
 # Read for the contract's reset at a level (B7.2): the initial condition the
 # parameters of a problem were built with.
+# Built for output control (B8.1): a callback set that holds no callback.
 
 "The root directory of the Jexpresso source this process loaded."
 jexpresso_root() = pkgdir(Jexpresso)
@@ -465,6 +466,13 @@ end
 
 "The output callback's set and a sampler in one set, the output callback first."
 solver_join_callbacks(callback, sampler) = Jexpresso.CallbackSet(callback, sampler)
+
+"""
+A callback set that holds no callback: what a run started with output off is
+solved with (bridge roadmap B8.1). A sampler joins it as it joins the output
+callback's set.
+"""
+solver_no_callback() = Jexpresso.CallbackSet()
 
 # --- The run, read ------------------------------------------------------------------
 

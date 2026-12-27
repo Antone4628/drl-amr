@@ -21,8 +21,11 @@
 # callback and changes no state (bridge roadmap B6.2). A segment whose solve
 # throws, or that does not end on its span's end with a finite state, is
 # never taken: the run is marked broken and a `RunFailure` is thrown (bridge
-# roadmap B6.5). Run the regression after any change to this file and after
-# every rebase of the solver.
+# roadmap B6.5). A run can be started with output off (bridge roadmap B8.1):
+# it writes no `.pvd` file and no frame, and its segments are solved with a
+# callback set that holds no callback and with the same stop times. Run the
+# regression after any change to this file and after every rebase of the
+# solver.
 #
 # This file names no solver internal: every reach is a function of
 # internals.jl.
@@ -76,7 +79,8 @@ A built case being run. `prob` is the problem of the segment to run next and
 `partitioned_model` the model of the mesh it is on: an adapt replaces both.
 `u` is the current solution vector: the initial condition, then a segment's
 last state, then that state transferred onto the adapted mesh. `steps` holds
-the step handed to each solve.
+the step handed to each solve. `output` is false for a run started with
+output off, which writes no frame unasked.
 """
 mutable struct RunningCase
     built::BuiltCase
@@ -89,6 +93,7 @@ mutable struct RunningCase
     frame::Base.RefValue{Int}
     callback::Any
     steps::Vector{Float32}
+    output::Bool
 end
 
 "Whether a run has begun in this process. One run per process."
@@ -216,7 +221,7 @@ run_mesh(run::RunningCase) = run.prob.p.mesh
 run_summary(run::RunningCase) = state_summary(run.prob.p, run.u, run.time)
 
 """
-    start_run(built; again=false)
+    start_run(built; again=false, output=true)
 
 Take a built case to the start of its first segment, as `driver` and
 `time_loop!` do: the initial condition, the parameters, the warm-up, the
@@ -224,12 +229,18 @@ first problem, `simulation.pvd` and the initial frame
 (`problems/drivers.jl` lines 250 to 305; `TimeIntegrators.jl` lines 241 to
 315). Returns a `RunningCase` at the deck's initial time.
 
+With `output=false` the run writes nothing at its start and nothing during a
+segment: no `.pvd` file, no initial frame, and a callback set that holds no
+callback in place of the output callback. The stop times a solve is handed do
+not change, so its steps are those of a run with output on (bridge roadmap
+B8.1).
+
 Refused: a second run in the process, unless `again` is true; a case this
 process did not load; more than one MPI rank; and a deck `check_run_deck`
 refuses. With `again=true` the run returned replaces the one before it, which
 `advance!`, `case_flags`, `adapt!` and `mesh_state` then refuse.
 """
-function start_run(built::BuiltCase; again::Bool=false)
+function start_run(built::BuiltCase; again::Bool=false, output::Bool=true)
     RUN_STARTED[] && !again && error("This process has already started a run; JexpressoGlue runs one case once per process.")
     built.case === LOADED[] || error("start_run takes the built case of the case this process loaded.")
     assert_one_rank()
@@ -249,13 +260,15 @@ function start_run(built::BuiltCase; again::Bool=false)
     frame = Ref(0)
     pvd_path = joinpath(inputs[:output_dir], "simulation.pvd")
     run = RunningCase(built, prob, built.partitioned_model, u, Float64(inputs[:tinit]),
-                      0, 0, frame, nothing, Float32[])
-    run.callback = solver_output_callback(inputs, frame, pvd_path, () -> run.partitioned_model)
+                      0, 0, frame, nothing, Float32[], output)
+    run.callback = output ? solver_output_callback(inputs, frame, pvd_path, () -> run.partitioned_model) :
+                            solver_no_callback()
 
-    # Lines 261 to 315: the .pvd file and the initial frame.
+    # Lines 261 to 315: the .pvd file and the initial frame. A run with output
+    # off writes neither.
     lists = solver_lists_frames(inputs)
-    lists && solver_pvd_start!(pvd_path)
-    if get(inputs, :lwrite_initial, true) == true
+    output && lists && solver_pvd_start!(pvd_path)
+    if output && get(inputs, :lwrite_initial, true) == true
         number = solver_first_frame(inputs)
         solver_write_frame(params, u, inputs[:tinit], number, inputs)
         lists && solver_pvd_entry!(pvd_path, inputs[:tinit], number)
@@ -263,6 +276,31 @@ function start_run(built::BuiltCase; again::Bool=false)
     BROKEN_RUN[] = nothing
     CURRENT_RUN[] = run
     return run
+end
+
+"""
+    rewrite_initial_frame!(run)
+
+Write the frame at the initial time again, from the mesh and the solution the
+run holds now, under the number `start_run` gave it, and return true. The
+`.pvd` file lists that frame already and is not written. A reset at a level
+calls it after its adapts: `start_run` wrote the frame on the base mesh, and
+the episode starts on the refined one (bridge roadmap B8.1).
+
+Returns false, with nothing written, for a run started with output off and
+for a deck that sets `:lwrite_initial` to false.
+
+Refused: a replaced or a broken run, and a run that has advanced, whose
+solution is no longer at the initial time.
+"""
+function rewrite_initial_frame!(run::RunningCase)
+    check_current(run)
+    run.segments == 0 ||
+        error("The run has advanced $(run.segments) segments; the frame at the initial time is written at an episode's start only.")
+    inputs = run_inputs(run)
+    (run.output && get(inputs, :lwrite_initial, true) == true) || return false
+    solver_write_frame(run.prob.p, run.u, inputs[:tinit], solver_first_frame(inputs), inputs)
+    return true
 end
 
 "Whether the run has reached the deck's end time: the test of `time_loop!`'s `while` (line 808)."

@@ -42,7 +42,9 @@ and four processes, which reset it at a uniform level (the group b72), and
 B7.3's four processes, which run each episode again in one process and
 compare the two by bits (the group b73), with its two cost processes, which
 time a reset at each level (the group b73c), and B7.4's control, which sets
-the field a reset leaves beside the exact solution at time 0 (the group b74).
+the field a reset leaves beside the exact solution at time 0 (the group b74),
+and B8.1's control and four processes, which start runs with output off and
+set them beside runs with output on (the group b81).
 """
 
 from __future__ import annotations
@@ -65,7 +67,7 @@ C = HOME / "projects/Jexpresso"
 J = HOME / ".julia/juliaup/julia-1.11.9+0.aarch64.apple.darwin14/Julia-1.11.app/Contents/Resources/julia/bin/julia"
 TOOLS = D / "tools/jexpresso"
 E = TOOLS / "juliacall_env"
-Q, P2, P3, P4, P5, P6, P7 = (TOOLS / f"bridge_b{n}" for n in (1, 2, 3, 4, 5, 6, 7))
+Q, P2, P3, P4, P5, P6, P7, P8 = (TOOLS / f"bridge_b{n}" for n in (1, 2, 3, 4, 5, 6, 7, 8))
 G = D / "backends/jexpresso"
 M = HOME / "projects/JexpressoMeshes/meshes"
 K = TOOLS / "cases"
@@ -90,6 +92,7 @@ V71 = EV / "2026-12-22_b71_parameters"
 V72 = EV / "2026-12-23_b72_initial_level"
 V73 = EV / "2026-12-25_b73_reentry"
 V74 = EV / "2026-12-25_b74_periodic_ic"
+V81 = EV / "2026-12-26_b81_output_control"
 COMPILED = HOME / ".julia/compiled/v1.11/Jexpresso"
 PIN_PAIR = "0w0vX_BBDxZ"
 LP = f"@:{E}:{G}:@stdlib"
@@ -140,6 +143,7 @@ CTL65 = r"^(expect|fact|case|registry|mass|python|kept|record|result|refused|seq
 CTL71 = r"^(expect|fact|pulse|mass|solve|te|key|moved|record|result|refused|sequence_done|exit)|ERROR|signal"
 CTL72 = r"^(expect|fact|base|field|same|mass|solve|te|m3|record|result|refused|sequence_done|exit)|ERROR|signal"
 CTL74 = r"^(expect|fact|walk|record|result|refused|sequence_done|exit)|ERROR|signal"
+CTL81 = r"^(expect|fact|stage|interval|frame|record|result|refused|sequence_done|exit)|ERROR|signal"
 CHECKPOINT = (
     f"shasum -a 256 {C}/Project.toml {C}/Manifest.toml {C}/LocalPreferences.toml; "
     f"git -C {C} rev-parse --short=9 HEAD; git -C {C} status --short; "
@@ -353,6 +357,16 @@ def table() -> list[Row]:
         args = ("--mesh", mesh, "--stage", "after", "--cases", K)
         args += ("--b72-walled", V72 / "21_ctl_walled_lines.txt")
         rows.append(py(f"b74_ctl_{mesh}", "b74", P7 / "b74_controls.py", args, host="ctl", lines=CTL74))
+    for mesh, number in (("periodic", 20), ("walled", 21)):
+        control = f"b81_ctl_{mesh}"
+        args = ("--mesh", mesh, "--stage", "after", "--cases", K)
+        rows.append(py(control, "b81", P8 / "b81_controls.py", args, host="ctl", lines=CTL81))
+        pinned = f"{{lines:{control}}}"
+        b71, b72 = (str(folder / f"{number}_ctl_{mesh}_lines.txt") for folder in (V71, V72))
+        env = (("B81_MESH", mesh), ("B81_CASES", str(K)), ("B81_CONTROL", pinned))
+        rows.append(jl(f"b81_jl_{mesh}", "b81", P8 / "b81_output.jl", env, after=(control,), checks=54))
+        args = ("--mesh", mesh, "--cases", K, "--control", pinned, "--b71", b71, "--b72", b72)
+        rows.append(py(f"b81_py_{mesh}", "b81", P8 / "b81_adapter.py", args, after=(control,), checks=37))
     lint = ["backends/jexpresso", "tests/jexpresso", "tools/jexpresso/bridge_regression.py"]
     lint += sorted(f"tools/jexpresso/{p.name}" for p in TOOLS.glob("bridge_b[2-9]") if p.is_dir())
     rows += [
@@ -454,6 +468,13 @@ def comparisons() -> tuple[list[Compare], list[Leaves]]:
         ]
     for cn, mesh in ((20, "periodic"), (21, "walled")):
         out.append(Compare(f"b74_ctl_{mesh}", ("expect", "fact", "walk"), V74 / f"{cn}_ctl_{mesh}_lines.txt"))
+    control81 = ("expect", "stage", "interval", "frame")
+    for jn, pn, cn, mesh in ((50, 54, 20, "periodic"), (51, 55, 21, "walled")):
+        out += [
+            Compare(f"b81_ctl_{mesh}", control81, V81 / f"{cn}_ctl_{mesh}_lines.txt"),
+            Compare(f"b81_jl_{mesh}", ("episode", "pin"), V81 / f"{jn}_output_julia_{mesh}.txt"),
+            Compare(f"b81_py_{mesh}", ("walk", "pin"), V81 / f"{pn}_adapter_{mesh}.txt"),
+        ]
     sums = V33 / "57_leaf_sums.txt"
     leaves = [
         Leaves("leaf_sums", ("b33_periodic", "b33_walled"), ("r_harness_periodic", "r_harness_walled"), sums),

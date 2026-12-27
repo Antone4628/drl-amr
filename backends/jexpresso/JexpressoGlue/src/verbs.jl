@@ -16,6 +16,10 @@
 # uniformly by that many adapts of the glue's own, and the episode starts from
 # the initial condition sampled on the refined mesh.
 #
+# A reset also takes `output` (B8.1; section 6.5, V6): with it false the
+# episode writes no frame and no checkpoint. With it true, a reset at a level
+# writes the frame at the initial time again, on the refined mesh.
+#
 # A verb is what raises the contract's `mesh_epoch`. The loop's own functions
 # (`start_run`, `advance!`, `adapt!`, `replay!`) never do, so a run driven
 # through them alone, the replay regression's among them, reads epoch 0, and
@@ -172,7 +176,7 @@ function ic_values(table::IcTable, ic)
 end
 
 """
-    reset_run(case; amr_freq, ic=nothing, initial_level=0)
+    reset_run(case; amr_freq, ic=nothing, initial_level=0, output=true)
 
 Begin an episode on the loaded case's base mesh, refined uniformly to
 `initial_level`, and return its `RunningCase`: `amr_freq` is written to the
@@ -196,24 +200,31 @@ run's `adapts` and not in `mesh_epoch`. The flags pass through no filter, so
 the level is checked against the deck's `:amr_max_level` first
 (`check_initial_level`). The mesh is then checked (`check_uniform_level`)
 and the initial condition sampled on it is written over the transferred
-solution (`sample_ic!`). The frame `start_run` wrote at the initial time is
-the base mesh's.
+solution (`sample_ic!`). With output on, the frame `start_run` wrote at the
+initial time on the base mesh is then written again on the refined mesh
+(`rewrite_initial_frame!`).
+
+`output` is handed to `start_run`. With `output=false` the episode writes no
+`.pvd` file, no frame and no checkpoint, at its start or during any interval,
+and its states are those of the same episode with output on.
 
 Refused, with nothing changed: a case this process did not load; an
-`amr_freq` below 1; a deck that sets `:linitial_refine`, whose levels the
-solver would not count; what `check_initial_level` refuses; and what
-`ic_values` refuses. Also refused: a built mesh with an element above level
-0, and what `build_mesh` and `start_run` refuse. When the build or the start
-throws, the inputs' `amr_freq` and `IC_KEY` are put back as they were,
-`mesh_epoch` does not move and the run the process was on stays the current
-one. When an adapt to the level, its check or the sampling throws, the
-inputs are put back and `mesh_epoch` does not move, but the new run has
-already replaced the old one: it is marked broken, and the next `reset_run`
-begins a new episode.
+`amr_freq` below 1; an `output` that is not `true` or `false`; a deck that
+sets `:linitial_refine`, whose levels the solver would not count; what
+`check_initial_level` refuses; and what `ic_values` refuses. Also refused: a
+built mesh with an element above level 0, and what `build_mesh` and
+`start_run` refuse. When the build or the start throws, the inputs'
+`amr_freq` and `IC_KEY` are put back as they were, `mesh_epoch` does not move
+and the run the process was on stays the current one. When an adapt to the
+level, its check, the sampling or the frame's rewrite throws, the inputs are
+put back and `mesh_epoch` does not move, but the new run has already replaced
+the old one: it is marked broken, and the next `reset_run` begins a new
+episode.
 """
-function reset_run(case::LoadedCase; amr_freq::Integer, ic=nothing, initial_level=0)
+function reset_run(case::LoadedCase; amr_freq::Integer, ic=nothing, initial_level=0, output=true)
     case === LOADED[] || error("reset_run takes the case this process loaded.")
     amr_freq >= 1 || error("amr_freq is $amr_freq; a remesh interval is at least one base step.")
+    output isa Bool || error("output is $(repr(output)); a reset takes true or false.")
     inputs = case.inputs
     get(inputs, :linitial_refine, false) == true &&
         error("The deck sets :linitial_refine; reset_run reaches a level by adapts of the base mesh, which the solver's levels count.")
@@ -236,7 +247,7 @@ function reset_run(case::LoadedCase; amr_freq::Integer, ic=nothing, initial_leve
     run = try
         built = build_mesh(case)
         check_base_mesh(mesh_levels(built.sem.mesh))
-        start_run(built; again=true)
+        start_run(built; again=true, output=output)
     catch
         put_back()
         rethrow()
@@ -249,6 +260,7 @@ function reset_run(case::LoadedCase; amr_freq::Integer, ic=nothing, initial_leve
             end
             check_uniform_level(mesh_levels(run_mesh(run)), level, n_base)
             sample_ic!(run)
+            rewrite_initial_frame!(run)
         catch
             break_run!(run)
             put_back()
