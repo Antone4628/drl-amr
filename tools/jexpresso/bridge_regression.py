@@ -48,7 +48,11 @@ set them beside runs with output on (the group b81), and B8.2's four
 processes, which ask for frames on demand and read them (the group b82),
 and B9.1's three rows, which run the harness's ten scripts on the mock and
 on Jexpresso by one command each and compare the two directories with diff
-(the group b91).
+(the group b91), and B9.2's five rows, which drive a full advection run
+through the contract with a threshold policy in two arms and score its frames
+beside the native in-solve run's (the group b92). Its two arm rows print
+wall-clock times that nothing judges, and they run one at a time with the
+cost processes so that the times are not shared with the pool.
 """
 
 from __future__ import annotations
@@ -392,6 +396,27 @@ def table() -> list[Row]:
             (PY, harness91, "--diff", mock91, live91),
             after=("b91_mock", "b91_jexpresso"),
             checks=13,
+        ),
+    ]
+    # B9.2: a control, two arms and the native run's scores, then a row that reads those four outputs.
+    deploy92 = P9 / "b92_deploy.py"
+    outputs92 = ("--ctl", "{out}/b92_ctl.txt", "--arm-a", "{out}/b92_arm_a.txt", "--arm-b", "{out}/b92_arm_b.txt")
+    outputs92 += ("--native-out", "{out}/b92_native.txt")
+    # A row's output is past a megabyte of the solver's own lines, so the tool's lines are kept beside it.
+    kept92 = r"^(check|record|peak|drop|score|time|interval|result)\t"
+    rows += [
+        py("b92_ctl", "b92", deploy92, ("--form", "control"), lines=kept92, checks=7),
+        py("b92_arm_a", "b92", deploy92, ("--form", "arm", "--arm", "a"), stage="quiet", lines=kept92, checks=9),
+        py("b92_arm_b", "b92", deploy92, ("--form", "arm", "--arm", "b"), stage="quiet", lines=kept92, checks=9),
+        Row("b92_native", "b92", "tool", (PY, str(deploy92), "--form", "native"), checks=4),
+        Row(
+            "b92_judge",
+            "b92",
+            "tool",
+            (PY, str(deploy92), "--form", "judge", *outputs92),
+            after=("b92_ctl", "b92_arm_a", "b92_arm_b", "b92_native"),
+            stage="last",
+            checks=5,
         ),
     ]
     lint = ["backends/jexpresso", "tests/jexpresso", "tools/jexpresso/bridge_regression.py"]
