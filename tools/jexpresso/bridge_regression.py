@@ -52,7 +52,11 @@ on Jexpresso by one command each and compare the two directories with diff
 through the contract with a threshold policy in two arms and score its frames
 beside the native in-solve run's (the group b92). Its two arm rows print
 wall-clock times that nothing judges, and they run one at a time with the
-cost processes so that the times are not shared with the pool.
+cost processes so that the times are not shared with the pool. B9.3's four
+rows time the adapter's verbs on uniform meshes, on a first and a second visit
+of a mesh and over six whole episodes, and print the costs beside the model of
+B0.6 (the group b93). Its table row judges a warm round against that model, so
+its three timed rows also run one at a time with the cost processes.
 """
 
 from __future__ import annotations
@@ -417,6 +421,25 @@ def table() -> list[Row]:
             after=("b92_ctl", "b92_arm_a", "b92_arm_b", "b92_native"),
             stage="last",
             checks=5,
+        ),
+    ]
+    # B9.3: three forms that time the adapter's verbs, one at a time, then a row that reads their outputs.
+    throughput93 = P9 / "b93_throughput.py"
+    kept93 = r"^(check|record|control|round|step|micro|visit|verdict|episode|interval|cost|census|result)\t"
+    outputs93 = ("--ladder", "{out}/b93_ladder.txt", "--visit", "{out}/b93_visit.txt")
+    outputs93 += ("--episodes", "{out}/b93_episodes.txt")
+    rows += [
+        py("b93_ladder", "b93", throughput93, ("--form", "ladder"), stage="quiet", lines=kept93, checks=6),
+        py("b93_visit", "b93", throughput93, ("--form", "visit"), stage="quiet", lines=kept93, checks=6),
+        py("b93_episodes", "b93", throughput93, ("--form", "episodes"), stage="quiet", lines=kept93, checks=8),
+        Row(
+            "b93_table",
+            "b93",
+            "tool",
+            (PY, str(throughput93), "--form", "table", *outputs93),
+            after=("b93_ladder", "b93_visit", "b93_episodes"),
+            stage="last",
+            checks=4,
         ),
     ]
     lint = ["backends/jexpresso", "tests/jexpresso", "tools/jexpresso/bridge_regression.py"]
