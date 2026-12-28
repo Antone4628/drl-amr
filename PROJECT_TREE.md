@@ -1,6 +1,6 @@
 # Project Tree
 
-Generated: 2026-12-27 11:18:09
+Generated: 2026-12-27 17:33:51
 Project: drl-amr
 Included: .py
 Data dirs: collapsed
@@ -147,7 +147,8 @@ drl-amr/
 │   │   ├── test_jexpresso_level.py
 │   │   ├── test_jexpresso_marks.py
 │   │   ├── test_jexpresso_output.py
-│   │   └── test_jexpresso_report.py
+│   │   ├── test_jexpresso_report.py
+│   │   └── test_jexpresso_snapshot.py
 │   ├── mock_quad/
 │   │   ├── test_mock_backend_adapt.py
 │   │   ├── test_mock_backend_interval.py
@@ -259,7 +260,9 @@ drl-amr/
 │   │   │   └── b74_controls.py
 │   │   ├── bridge_b8/
 │   │   │   ├── b81_adapter.py
-│   │   │   └── b81_controls.py
+│   │   │   ├── b81_controls.py
+│   │   │   ├── b82_adapter.py
+│   │   │   └── b82_patch_pins.py
 │   │   ├── cases/
 │   │   │   ├── advection2d_dg_amr/
 │   │   │   ├── advection2d_dg_amr_native/
