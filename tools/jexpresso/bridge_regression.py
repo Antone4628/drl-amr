@@ -45,7 +45,10 @@ time a reset at each level (the group b73c), and B7.4's control, which sets
 the field a reset leaves beside the exact solution at time 0 (the group b74),
 and B8.1's control and four processes, which start runs with output off and
 set them beside runs with output on (the group b81), and B8.2's four
-processes, which ask for frames on demand and read them (the group b82).
+processes, which ask for frames on demand and read them (the group b82),
+and B9.1's three rows, which run the harness's ten scripts on the mock and
+on Jexpresso by one command each and compare the two directories with diff
+(the group b91).
 """
 
 from __future__ import annotations
@@ -68,7 +71,7 @@ C = HOME / "projects/Jexpresso"
 J = HOME / ".julia/juliaup/julia-1.11.9+0.aarch64.apple.darwin14/Julia-1.11.app/Contents/Resources/julia/bin/julia"
 TOOLS = D / "tools/jexpresso"
 E = TOOLS / "juliacall_env"
-Q, P2, P3, P4, P5, P6, P7, P8 = (TOOLS / f"bridge_b{n}" for n in (1, 2, 3, 4, 5, 6, 7, 8))
+Q, P2, P3, P4, P5, P6, P7, P8, P9 = (TOOLS / f"bridge_b{n}" for n in (1, 2, 3, 4, 5, 6, 7, 8, 9))
 G = D / "backends/jexpresso"
 M = HOME / "projects/JexpressoMeshes/meshes"
 K = TOOLS / "cases"
@@ -376,6 +379,21 @@ def table() -> list[Row]:
         rows.append(jl(f"b82_jl_{mesh}", "b82", P8 / "b82_snapshot.jl", env, checks=31))
         args = ("--mesh", mesh, "--cases", K, "--b71", b71, "--b72", b72)
         rows.append(py(f"b82_py_{mesh}", "b82", P8 / "b82_adapter.py", args, checks=51))
+    # B9.1: the tool sets juliacall's variables for its own two children, so its rows take none from here.
+    harness91 = str(P9 / "b91_harness.py")
+    mock91, live91 = "{out}/r_b91_mock", "{out}/r_b91_jexpresso"
+    rows += [
+        Row("b91_mock", "b91", "tool", (PY, harness91, "--backend", "mock", "--out", mock91), checks=21),
+        Row("b91_jexpresso", "b91", "py", (PY, harness91, "--backend", "jexpresso", "--out", live91), checks=27),
+        Row(
+            "b91_diff",
+            "b91",
+            "tool",
+            (PY, harness91, "--diff", mock91, live91),
+            after=("b91_mock", "b91_jexpresso"),
+            checks=13,
+        ),
+    ]
     lint = ["backends/jexpresso", "tests/jexpresso", "tools/jexpresso/bridge_regression.py"]
     lint += sorted(f"tools/jexpresso/{p.name}" for p in TOOLS.glob("bridge_b[2-9]") if p.is_dir())
     rows += [
