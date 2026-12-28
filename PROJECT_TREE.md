@@ -1,6 +1,6 @@
 # Project Tree
 
-Generated: 2026-12-27 19:29:31
+Generated: 2026-12-28 10:22:20
 Project: drl-amr
 Included: .py
 Data dirs: collapsed
@@ -264,7 +264,8 @@ drl-amr/
 │   │   │   ├── b82_adapter.py
 │   │   │   └── b82_patch_pins.py
 │   │   ├── bridge_b9/
-│   │   │   └── b91_harness.py
+│   │   │   ├── b91_harness.py
+│   │   │   └── b92_deploy.py
 │   │   ├── cases/
 │   │   │   ├── advection2d_dg_amr/
 │   │   │   ├── advection2d_dg_amr_native/
@@ -280,6 +281,7 @@ drl-amr/
 │   │   │   ├── advection2d_dg_insolve_native/
 │   │   │   ├── advection2d_dg_insolve_walled/
 │   │   │   └── advection2d_dg_walled/
+│   │   ├── dg_md/
 │   │   ├── juliacall_env/
 │   │   ├── meshes/
 │   │   │   └── generated/
